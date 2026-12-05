@@ -358,9 +358,11 @@ async function applyCreemEvent(evt) {
 
 const PUBLIC_PATHS = new Set([
     '/login', '/login.html', '/signup', '/api/auth/login', '/api/auth/signup', '/api/auth/guest',
-    '/api/auth/logout', '/api/billing/webhook', '/healthz', '/favicon.ico', '/favicon.svg'
+    '/api/auth/logout', '/api/billing/webhook', '/healthz', '/favicon.ico', '/favicon.svg',
+    '/home', '/pricing', '/terms', '/privacy', '/refunds', '/contact', '/api/contact', '/robots.txt'
 ]);
-const PUBLIC_PREFIXES = ['/css/', '/fonts/', '/img/', '/js/login.js'];
+const PUBLIC_PREFIXES = ['/css/', '/fonts/', '/img/', '/js/login.js', '/js/site.js'];
+const SITE_PAGES = { '/home': 'home.html', '/pricing': 'pricing.html', '/terms': 'terms.html', '/privacy': 'privacy.html', '/refunds': 'refunds.html', '/contact': 'contact.html' };
 
 const attempts = new Map();
 function throttled(req) {
@@ -419,11 +421,17 @@ export function installAccounts(app) {
         if (p.startsWith('/api/')) {
             return res.status(401).json({ success: false, code: 'AUTH_REQUIRED', error: 'Please sign in to continue.' });
         }
+        // Signed-out visitors see the public landing page at the root.
+        if (p === '/' && req.method === 'GET') return res.sendFile('home.html', { root: 'public' });
         const nextUrl = req.originalUrl && req.originalUrl !== '/' ? `?next=${encodeURIComponent(req.originalUrl)}` : '';
         return res.redirect(`/login${nextUrl}`);
     });
 
     app.get(['/login', '/signup'], (req, res) => res.sendFile('login.html', { root: 'public' }));
+    for (const [route, file] of Object.entries(SITE_PAGES)) {
+        app.get(route, (req, res) => res.sendFile(file, { root: 'public' }));
+    }
+    app.get('/robots.txt', (req, res) => res.type('text/plain').send(['User-agent: *', 'Allow: /', 'Disallow: /api/', ''].join('\n')));
     app.get('/healthz', (req, res) => res.send('ok'));
 
     const json = express.json({ limit: '100kb' });

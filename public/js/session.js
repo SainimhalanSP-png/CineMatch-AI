@@ -388,7 +388,10 @@
 
   const start = () => {
     mountChrome();
-    refresh().then(paint).then(afterCheckout);
+    refresh().then(paint).then(afterCheckout).then(() => {
+      const q = new URLSearchParams(location.search);
+      if (q.get('upgrade') === '1') { history.replaceState(null, '', location.pathname); openPaywall(); }
+    });
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
   else start();

@@ -1800,6 +1800,45 @@ app.get('/api/library/:id/download', async (req, res) => {
 // ==========================================
 // SUPPORT CENTER API
 // ==========================================
+// Public contact form (no sign-in). Text only, a honeypot and a per-IP limit.
+const contactHits = new Map();
+app.post('/api/contact', express.json({ limit: '32kb' }), async (req, res) => {
+    try {
+        const ip = req.ip || 'unknown';
+        const now = Date.now();
+        const hits = (contactHits.get(ip) || []).filter((t) => now - t < 60 * 60 * 1000);
+        if (hits.length >= 5) return res.status(429).json({ success: false, error: 'Too many messages. Please try again later.' });
+        if (req.body?.website) return res.json({ success: true }); // bot filled the hidden field
+
+        const email = cleanSupportText(req.body?.email, 320);
+        const message = cleanSupportText(req.body?.message, 5000);
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ success: false, error: 'Please enter a valid email address.' });
+        if (message.length < 5) return res.status(400).json({ success: false, error: 'Please write a short message.' });
+
+        hits.push(now);
+        contactHits.set(ip, hits);
+        const record = {
+            type: /bug/i.test(req.body?.category || '') ? 'bug' : 'help',
+            category: cleanSupportText(req.body?.category, 120) || 'General question',
+            email, message, page: '/contact', source: 'public-contact',
+            userAgent: cleanSupportText(req.headers['user-agent'], 1000),
+            createdAt: new Date().toISOString(), status: 'new',
+            ownerId: req.user?.email || null, accountEmail: req.user?.email || null
+        };
+        const docRef = await SupportMessages.add(record);
+        try {
+            const d = await deliverSupportEmail({ ...record, id: docRef.id });
+            if (d.delivered) await docRef.update({ status: 'delivered', deliveryProvider: 'resend' });
+        } catch (mailErr) {
+            console.error('Contact email delivery error:', mailErr.message);
+        }
+        res.json({ success: true });
+    } catch (error) {
+        console.error('Contact form error:', error);
+        res.status(500).json({ success: false, error: 'Could not send your message. Please try again.' });
+    }
+});
+
 app.post('/api/support', supportUpload.array('attachments', 4), async (req, res) => {
     try {
         const type = ['feedback', 'bug', 'help'].includes(req.body?.type) ? req.body.type : 'help';

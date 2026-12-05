@@ -55,7 +55,10 @@
   .note{ margin-top:.8rem; font:.72rem var(--font-mono); color:var(--ink-3); }
   .note b{ color:var(--accent-hi); font-weight:500; }
 
-  .credits{ display:flex; gap:1.6rem; font:.7rem var(--font-mono); color:var(--ink-3); }
+  .credits{ display:flex; flex-wrap:wrap; gap:.6rem 1.6rem; font:.7rem var(--font-mono); color:var(--ink-3); }
+  .credits a{ color:var(--ink-3); text-decoration:none; }
+  .credits a:hover{ color:var(--ink); }
+  .fine.legal a{ color:var(--ink-2); }
 
   /* right: the form */
   .side{ display:flex; align-items:center; justify-content:center; padding:2.5rem 1.5rem; }
@@ -115,7 +118,7 @@
 <body>
 
 <section class="reel" aria-hidden="true">
-  <a class="brand" href="/login">
+  <a class="brand" href="/">
     <svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="11" fill="none" stroke="#e8663d" stroke-width="2.6"/><circle cx="16" cy="16" r="3.2" fill="#ece6da"/></svg>
     <b>Cine<i>Match</i></b>
   </a>
@@ -133,13 +136,13 @@
   </div>
 
   <div class="credits">
-    <span>Continuity</span><span>Pre-vis</span><span>Risk</span><span>Location scout</span>
+    <a href="/">About</a><a href="/pricing">Pricing</a><a href="/terms">Terms</a><a href="/privacy">Privacy</a><a href="/refunds">Refunds</a><a href="/contact">Contact</a>
   </div>
 </section>
 
 <main class="side">
   <div class="box">
-    <a class="brand" href="/login">
+    <a class="brand" href="/">
       <svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="11" fill="none" stroke="#e8663d" stroke-width="2.6"/><circle cx="16" cy="16" r="3.2" fill="#ece6da"/></svg>
       <b>Cine<i>Match</i></b>
     </a>
@@ -178,6 +181,7 @@
     <button class="guest" type="button" id="guestGo">Look around as a guest <small>· no sign-up</small></button>
 
     <p class="fine" id="fine">New accounts start on the free plan with 50K tokens a month. Guests get a short taste of 10K tokens, and their work isn’t saved. No card needed either way.</p>
+    <p class="fine legal">By continuing you agree to the <a href="/terms">Terms of Service</a> and <a href="/privacy">Privacy Policy</a>.</p>
   </div>
 </main>
 
