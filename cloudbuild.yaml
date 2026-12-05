@@ -20,8 +20,12 @@ steps:
       - '--allow-unauthenticated'
       - '--port=8080'
       - '--timeout=300s'
-      - '--update-secrets=GEMINI_API_KEY=cinematch-gemini-key:latest,GOOGLE_MAPS_API_KEY=cinematch-maps-key:latest,RESEND_API_KEY=cinematch-resend-key:latest'
-      - '--set-env-vars=SUPPORT_EMAIL=suganyasai19@gmail.com'
+      - '--update-secrets=GEMINI_API_KEY=cinematch-gemini-key:latest,GOOGLE_MAPS_API_KEY=cinematch-maps-key:latest,RESEND_API_KEY=cinematch-resend-key:latest,JWT_SECRET=cinematch-jwt-secret:latest,CREEM_API_KEY=cinematch-creem-key:latest,CREEM_WEBHOOK_SECRET=cinematch-creem-webhook:latest'
+      - '--set-env-vars=SUPPORT_EMAIL=suganyasai19@gmail.com,CREEM_PRODUCT_ID=${_CREEM_PRODUCT_ID},PRO_PRICE_USD=${_PRO_PRICE_USD}'
+
+substitutions:
+  _CREEM_PRODUCT_ID: ''
+  _PRO_PRICE_USD: '12'
 
 images:
   - 'us-central1-docker.pkg.dev/$PROJECT_ID/cinematch/cinematch-ai:latest'
