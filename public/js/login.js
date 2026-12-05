@@ -72,5 +72,23 @@
     }
   });
 
+  $('guestGo').addEventListener('click', async () => {
+    const btn = $('guestGo');
+    const label = btn.innerHTML;
+    msg.classList.remove('show');
+    btn.disabled = true;
+    btn.textContent = 'Opening the studio…';
+    try {
+      const r = await fetch('/api/auth/guest', { method: 'POST' });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(d.error || 'Couldn’t start a guest session. Try again?');
+      location.replace(nextUrl());
+    } catch (err) {
+      fail(err.message);
+      btn.disabled = false;
+      btn.innerHTML = label;
+    }
+  });
+
   setMode(mode);
 })();
