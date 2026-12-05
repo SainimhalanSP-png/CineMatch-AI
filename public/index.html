@@ -6,6 +6,7 @@
 <title>CineMatch — Continuity Suite</title>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <script src="/js/session.js"></script>
+<script src="/js/results.js"></script>
 
 <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/mermaid/dist/mermaid.min.js"></script>
@@ -2601,7 +2602,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
       <section class="panel workspace-panel" id="panel-live">
         <div class="panel-intro">
           <div class="eyebrow">Studio</div>
-          <h2>🎙️ Gemini Live: Director's Assistant</h2>
+          <h2>Gemini Live: Director's Assistant</h2>
           <p>Start a real-time, bidirectional audio session to brainstorm production logistics hands-free.</p>
         </div>
 
@@ -2619,8 +2620,8 @@ body{background:var(--cm-void);color:var(--cm-text)}
                 </button>
             </div>
             
-            <div id="live-transcript" style="background: var(--void); border: 1px solid var(--line); border-radius: 8px; padding: 1rem; height: 150px; overflow-y: auto; text-align: left; font-family: var(--font-mono); font-size: 0.85rem; color: var(--cm-muted);">
-                <em>Live transcript will appear here...</em>
+            <div id="live-transcript" class="live-log">
+                <p class="live-note">What you and the assistant say shows up here, and the whole conversation is saved to History when you end the session.</p>
             </div>
         </div>
       </section>
@@ -2645,7 +2646,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
       <div class="cm-drawer-label">Support</div>
       <button class="cm-drawer-item" data-cm-action="help"><span class="cm-item-icon">?</span><span>Help Center</span><span class="cm-help-arrow">›</span></button>
       <button class="cm-drawer-item" data-cm-action="feedback"><span class="cm-item-icon">✦</span><span>Send Feedback</span><span class="cm-help-arrow">›</span></button>
-      <button class="cm-drawer-item" data-cm-action="bug"><span class="cm-item-icon">⚠</span><span>Report a Bug</span><span class="cm-help-arrow">›</span></button>
+      <button class="cm-drawer-item" data-cm-action="bug"><span class="cm-item-icon">△</span><span>Report a Bug</span><span class="cm-help-arrow">›</span></button>
     </div>
   </div>
 </aside>
@@ -2670,7 +2671,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
 
 <div class="cm-modal-backdrop" id="cmAlertBackdrop"></div>
 <section class="cm-alert-modal" id="cmAlertModal" role="alertdialog" aria-modal="true" aria-labelledby="cmAlertTitle" aria-describedby="cmAlertMessage">
-  <div class="cm-alert-icon" id="cmAlertIcon">🎬</div>
+  <div class="cm-alert-icon" id="cmAlertIcon">◆</div>
   <h3 class="cm-alert-title" id="cmAlertTitle">Notice</h3>
   <p class="cm-alert-message" id="cmAlertMessage"></p>
   <div class="cm-alert-actions">
@@ -2706,7 +2707,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
       
       document.getElementById('cmAlertTitle').textContent = title;
       document.getElementById('cmAlertMessage').textContent = message;
-      document.getElementById('cmAlertIcon').textContent = tone === 'danger' ? '⚠' : '🎬';
+      document.getElementById('cmAlertIcon').textContent = tone === 'danger' ? '!' : '◆';
       document.getElementById('cmAlertOk').textContent = okLabel;
       
       const cancelBtn = document.getElementById('cmAlertCancel');
@@ -2776,6 +2777,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
     sentiment: { title: 'Sentiment Analysis',    endpoint: '/api/sentiment-analysis' }, 
     plan:      { title: 'Production Planning', endpoint: '/api/production-planning' },
     maps: { title: 'Location Scout',      endpoint: '/api/maps-scout' }, 
+    live: { title: 'Gemini Live' },
     live:      { title: 'Gemini Live' }
   };
 
@@ -2929,34 +2931,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
         // Special case: Pre-Vis Storyboard returns a base64 concept
         // frame (data.imageBytes) instead of a plain markdown report.
         if (tabKey === 'board' && data.imageBytes) {
-          const img = document.createElement('img');
-          img.style.width = '100%';
-          img.style.borderRadius = '6px';
-          img.style.marginBottom = '1rem';
-          img.src = `data:image/jpeg;base64,${data.imageBytes}`;
-          reportEl.appendChild(img);
-
-          // NEW: Inject Voiceover Audio Player
-          if (data.audioBytes) {
-            const audioWrap = document.createElement('div');
-            audioWrap.innerHTML = `
-              <div style="background: rgba(var(--brass-rgb), 0.05); border-left: 2px solid var(--cm-gold); padding: 1rem; border-radius: 6px; margin-bottom: 1.5rem;">
-                <span style="display:block; font:600 0.65rem var(--font-mono); color:var(--cm-gold); text-transform:uppercase; margin-bottom:0.6rem; letter-spacing: 0.05em;">🔊 Director's Voiceover (Gemini 3.1 TTS)</span>
-                <audio controls style="width: 100%; height: 42px; border-radius: 4px; outline: none;">
-                  <source src="data:audio/wav;base64,${data.audioBytes}" type="audio/wav">
-                </audio>
-              </div>
-            `;
-            reportEl.appendChild(audioWrap);
-          }
-
-          if (data.promptUsed) {
-            const promptMarkdown = `> **Cinematography Prompt:** \n> ${data.promptUsed}`;
-            const promptWrap = document.createElement('div');
-            promptWrap.innerHTML = marked.parse(promptMarkdown);
-            reportEl.appendChild(promptWrap);
-          }
-
+          CineMatchResults.render('board', reportEl, data);
         } else{
           const { mermaidCode, remaining } = extractMermaid(data.report || '');
 
@@ -3077,45 +3052,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
   }
 
   // ---------- Mix: Audio Continuity Agent ----------
-  function renderMix(el, data){
-    const d = data.data || {};
-
-    const dialogueBadge = d.dialogueMatch
-      ? `<span class="badge badge-pass">✓ Match</span>`
-      : `<span class="badge badge-fail">✕ Mismatch</span>`;
-
-    const envBadge = d.environmentFlag
-      ? `<span class="badge badge-fail">⚠ Flagged</span>`
-      : `<span class="badge badge-pass">✓ Clean</span>`;
-
-    el.innerHTML = `
-      <div class="data-row">
-        <span class="data-label">Dialogue Match</span>
-        <span class="data-value">
-          ${dialogueBadge}
-          ${d.dialogueNotes ? `<span class="data-note">${esc(d.dialogueNotes)}</span>` : ''}
-        </span>
-      </div>
-      <div class="data-row">
-        <span class="data-label">Background Noise</span>
-        <span class="data-value">${esc(d.backgroundNoise || '—')}</span>
-      </div>
-      <div class="data-row">
-        <span class="data-label">Environment Flag</span>
-        <span class="data-value">${envBadge}</span>
-      </div>
-      <div class="data-row">
-        <span class="data-label">Voice Consistency</span>
-        <span class="data-value">${esc(d.voiceConsistency || '—')}</span>
-      </div>
-      ${ (d.environmentFlag || d.dialogueMatch === false) ? `
-        <div class="flag-callout ${d.environmentFlag ? 'tone-fail' : 'tone-warn'}">
-          ${d.environmentFlag ? '⚠ Background noise conflicts with the stated scene context.' : ''}
-          ${d.dialogueMatch === false ? ' The delivered line does not match the script as written.' : ''}
-        </div>
-      ` : `<div class="flag-callout tone-pass">✓ No continuity issues detected in this take.</div>` }
-    `;
-  }
+  function renderMix(el, data){ CineMatchResults.render('mix', el, data); }
 
   // ---------- Sheet: Production Risk Agent ----------
   function riskTone(level){
@@ -3126,69 +3063,18 @@ body{background:var(--cm-void);color:var(--cm-text)}
     return { tone: 'tone-warn', pct: 50 };
   }
 
-  function renderSheet(el, data){
-    const d = data.data || {};
-    const { tone, pct } = riskTone(d.riskLevel);
-
-    el.innerHTML = `
-      <div class="risk-gauge">
-        <div class="risk-label-row">
-          <span class="data-label">Risk Level</span>
-          <span class="risk-level-text ${tone}">${esc(d.riskLevel || 'Unknown')}</span>
-        </div>
-        <div class="risk-track">
-          <div class="risk-fill ${tone}" style="width:${pct}%;"></div>
-        </div>
-      </div>
-
-      ${ d.allocationWarning ? `
-        <div class="flag-callout ${tone}" style="margin-top:1.5rem;">
-          ⚠ ${esc(d.allocationWarning)}
-        </div>
-      ` : '' }
-
-      ${ d.actionableInsight ? `
-        <div class="insight-box">
-          <span class="insight-eyebrow">Actionable Insight</span>
-          <span class="insight-text">${esc(d.actionableInsight)}</span>
-        </div>
-      ` : '' }
-    `;
-  }
+  function renderSheet(el, data){ CineMatchResults.render('sheet', el, data); }
 
   // ---------- Flag: Fix Before You Shoot ----------
   function severityMeta(severity){
     const s = (severity || '').toUpperCase();
-    if (s === 'CRITICAL') return { cls: 'sev-critical', icon: '🚨' };
-    if (s === 'HIGH')     return { cls: 'sev-high',     icon: '⛔' };
-    if (s === 'MEDIUM')   return { cls: 'sev-medium',   icon: '⚠️' };
-    if (s === 'LOW')      return { cls: 'sev-low',      icon: 'ℹ️' };
-    return { cls: 'sev-low', icon: 'ℹ️' };
+    if (s === 'CRITICAL') return { cls: 'sev-critical', icon: '' };
+    if (s === 'HIGH')     return { cls: 'sev-high',     icon: '' };
+    if (s === 'MEDIUM')   return { cls: 'sev-medium',   icon: '' };
+    return { cls: 'sev-low', icon: '' };
   }
 
-  function renderFlag(el, data){
-    const risks = Array.isArray(data.risks) ? data.risks : [];
-
-    if (risks.length === 0){
-      el.innerHTML = `<div class="empty-note">No pre-shoot risks detected. Clear to shoot.</div>`;
-      return;
-    }
-
-    const entries = risks.map(r => {
-      const { cls, icon } = severityMeta(r.severity);
-      return `
-        <div class="risk-entry ${cls}">
-          <span class="risk-icon">${icon}</span>
-          <div class="risk-body">
-            <span class="risk-severity">${esc(r.severity || 'UNKNOWN')}</span>
-            <span class="risk-desc">${esc(r.riskDescription || '')}</span>
-          </div>
-        </div>
-      `;
-    }).join('');
-
-    el.innerHTML = `<div class="risk-log">${entries}</div>`;
-  }
+  function renderFlag(el, data){ CineMatchResults.render('flag', el, data); }
 
   Object.keys(TABS)
     .filter(tab => ['scene', 'take', 'roll', 'cast', 'map', 'lens', 'board'].includes(tab))
@@ -3217,17 +3103,10 @@ body{background:var(--cm-void);color:var(--cm-text)}
     let currentTranscripts = [];
 
     function renderFeed(items) {
-      transcriptFeed.innerHTML = items.length ? items.map(item => `
-        <div class="transcript-item" data-seconds="${item.seconds}">
-          <div class="transcript-meta">
-            <span class="badge badge-neutral">${esc(item.timestamp)}</span>
-            <span class="transcript-speaker">${esc(item.speaker)}</span>
-            <span class="transcript-tone">${esc(item.tone || 'Neutral')}</span>
-          </div>
-          ${item.dialogue ? `<div style="font-size: 0.9rem; line-height: 1.5; color: var(--cm-text); margin-bottom: 0.4rem;">"${esc(item.dialogue)}"</div>` : ''}
-          ${item.visualContext ? `<div style="font-size: 0.72rem; line-height: 1.4; color: var(--cm-gold); font-family: var(--font-mono); background: rgba(var(--brass-rgb), 0.05); padding: 0.4rem 0.6rem; border-left: 2px solid var(--cm-gold); border-radius: 0 4px 4px 0;">🎥 ${esc(item.visualContext)}</div>` : ''}
-        </div>
-      `).join('') : '<div style="color:var(--cm-muted); font-size:0.9rem;">No matching dialogue found.</div>';
+      transcriptFeed.innerHTML = items.length
+        ? items.map(CineMatchResults.transcriptLine).join('')
+        : '<p class="r-none">No matching dialogue.</p>';
+      transcriptFeed.classList.add('r-transcript');
     }
 
     // Handle clicks on transcript items to jump video playback
@@ -3251,7 +3130,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
       
-      // ✅ FIX: Removed the isolated workspace functions.
+      // The workspace layer injects the selected files into this form.
       // Your global architecture handles file injection automatically!
 
       const formData = new FormData(form);
@@ -3329,7 +3208,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
         if (!response.ok || !data.success) {
             // Intercept guardrail conflicts specifically
             if (data.conflict) {
-                errorBox.innerHTML = `<strong style="color: var(--cm-danger)">⚠️ Genre Mismatch Detected:</strong><br><br>${esc(data.error)}`;
+                errorBox.innerHTML = `<strong>That brief fights the genre.</strong><br><br>${esc(data.error)}`;
                 errorBox.classList.add('active');
                 setGlobalStatus('error', `${title} — conflict detected`);
                 return;
@@ -3337,16 +3216,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
             throw new Error(data.error || 'Music generation failed');
         }
 
-        reportEl.innerHTML = `
-          <div style="background:rgba(var(--brass-rgb), 0.05); border-left:2px solid var(--cm-gold); padding:1rem; border-radius:4px; margin-bottom:1.5rem;">
-            <span style="display:block; font:600 0.65rem var(--font-mono); color:var(--cm-gold); text-transform:uppercase; margin-bottom:0.4rem;">Lyria 3.0 Output (${esc(formData.get('genre'))})</span>
-            <span style="font-size:0.9rem; line-height:1.5;">"${esc(formData.get('prompt'))}"</span>
-          </div>
-          <audio controls autoplay style="width:100%; border-radius:8px; outline:none; background:#000;">
-            <source src="data:audio/mp3;base64,${data.audioBase64}" type="audio/mp3">
-            Your browser does not support the audio element.
-          </audio>
-        `;
+        CineMatchResults.render('music', reportEl, data, { input: { prompt: formData.get('prompt'), genre: formData.get('genre') }, autoplay: true });
 
         resultsWrap.classList.add('active');
         setGlobalStatus('done', `${title} — complete`);
@@ -3395,20 +3265,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
 
         if (!response.ok || !data.success) throw new Error(data.error || 'Podcast failed');
 
-        // Map over the clips and generate chat bubbles with audio players
-        reportEl.innerHTML = data.clips.map(clip => `
-          <div style="background:var(--void); padding:1rem; border:1px solid var(--line); border-radius:6px; margin-bottom:1rem;">
-            <div style="color:var(--cm-gold); font-family:var(--font-mono); font-size:0.75rem; margin-bottom:0.5rem; text-transform:uppercase;">
-              🗣️ ${esc(clip.speaker)}
-            </div>
-            <div style="font-size:0.9rem; line-height:1.5; margin-bottom:0.75rem;">
-              "${esc(clip.text)}"
-            </div>
-            <audio controls style="width:100%; height:36px; outline:none;">
-              <source src="data:audio/wav;base64,${clip.audioBase64}" type="audio/wav">
-            </audio>
-          </div>
-        `).join('');
+        CineMatchResults.render('podcast', reportEl, data);
 
         resultsWrap.classList.add('active');
         setGlobalStatus('done', `${title} — complete`);
@@ -3457,51 +3314,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
 
         if (!response.ok || !data.success) throw new Error(data.error || 'Risk audit failed');
 
-        const report = data.riskReport;
-        
-        // Dynamic badge color based on risk level
-        let riskColor = "var(--cm-gold)";
-        if (report.riskLevel === "HIGH" || report.riskLevel === "EXTREME") riskColor = "var(--cm-danger)";
-
-        reportEl.innerHTML = `
-          <!-- Top Row: Core Metrics -->
-          <div style="display:flex; gap:1rem; margin-bottom:1rem;">
-            <div style="background:var(--void); padding:1rem; border:1px solid ${riskColor}; border-radius:6px; flex:1;">
-              <div style="font-size:0.7rem; color:${riskColor}; text-transform:uppercase; margin-bottom:0.5rem; letter-spacing:1px;">Risk Level</div>
-              <div style="font-size:1.4rem; font-weight:600; color:var(--print);">${esc(report.riskLevel)}</div>
-            </div>
-            <div style="background:var(--void); padding:1rem; border:1px solid var(--line); border-radius:6px; flex:1;">
-              <div style="font-size:0.7rem; color:var(--cm-text); text-transform:uppercase; margin-bottom:0.5rem; letter-spacing:1px;">Insurance Tier</div>
-              <div style="font-size:1.4rem; font-weight:600; color:var(--print);">${esc(report.insuranceTier)}</div>
-            </div>
-            <div style="background:var(--void); padding:1rem; border:1px solid var(--line); border-radius:6px; flex:1;">
-              <div style="font-size:0.7rem; color:var(--cm-text); text-transform:uppercase; margin-bottom:0.5rem; letter-spacing:1px;">Stunt Coordinator</div>
-              <div style="font-size:1.4rem; font-weight:600; color:var(--print);">${report.requiresStuntCoordinator ? '🚨 REQUIRED' : '✅ NO'}</div>
-            </div>
-          </div>
-          
-          <!-- Middle Row: Lists -->
-          <div style="display:flex; gap:1rem; margin-bottom:1.5rem;">
-            <div style="flex:1;">
-              <h4 style="margin-bottom:0.5rem; color:var(--print); font-size:0.9rem;">Identified Hazards</h4>
-              <ul style="color:var(--cm-text); font-size:0.85rem; line-height:1.5; padding-left:1.2rem; margin:0;">
-                ${report.hazards.length ? report.hazards.map(h => `<li>${esc(h)}</li>`).join('') : '<li>None</li>'}
-              </ul>
-            </div>
-            <div style="flex:1;">
-              <h4 style="margin-bottom:0.5rem; color:var(--print); font-size:0.9rem;">Required Permits</h4>
-              <ul style="color:var(--cm-text); font-size:0.85rem; line-height:1.5; padding-left:1.2rem; margin:0;">
-                ${report.specialPermits.length ? report.specialPermits.map(p => `<li>${esc(p)}</li>`).join('') : '<li>None</li>'}
-              </ul>
-            </div>
-          </div>
-
-          <!-- Bottom Row: VFX Alternative -->
-          <div style="background:rgba(var(--brass-rgb), 0.05); border-left:2px solid var(--cm-gold); padding:1rem; border-radius:4px;">
-            <div style="font-size:0.75rem; color:var(--cm-gold); text-transform:uppercase; margin-bottom:0.4rem; font-weight:600;">Safer VFX Alternative</div>
-            <div style="color:var(--print); font-size:0.9rem; line-height:1.5;">${esc(report.vfxAlternative)}</div>
-          </div>
-        `;
+        CineMatchResults.render('risk', reportEl, data);
 
         resultsWrap.classList.add('active');
         setGlobalStatus('done', `${title} — complete`);
@@ -3550,54 +3363,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
 
         if (!response.ok || !data.success) throw new Error(data.error || 'Analysis failed');
 
-        const report = data.report;
-        const matchColor = report.deliveryMatchesScript ? 'var(--cm-primary)' : 'var(--cm-danger)';
-        const matchIcon = report.deliveryMatchesScript ? '✅ ALIGNED' : '⚠️ MISMATCH';
-
-        reportEl.innerHTML = `
-          <!-- Top Status Row -->
-          <div style="display:flex; gap:1rem; margin-bottom:1.5rem;">
-            <div style="background:var(--void); padding:1rem; border:1px solid ${matchColor}; border-radius:6px; flex:1;">
-              <div style="font-size:0.75rem; color:${matchColor}; text-transform:uppercase; margin-bottom:0.5rem; letter-spacing:1px;">Performance Status</div>
-              <div style="font-size:1.4rem; font-weight:600; color:var(--print);">${matchIcon}</div>
-            </div>
-            <div style="background:var(--void); padding:1rem; border:1px solid var(--cm-gold); border-radius:6px; flex:1;">
-              <div style="font-size:0.75rem; color:var(--cm-gold); text-transform:uppercase; margin-bottom:0.5rem; letter-spacing:1px;">Overall Score</div>
-              <div style="font-size:1.4rem; font-weight:600; color:var(--print);">${esc(report.overallScore)} / 100</div>
-            </div>
-          </div>
-
-          <!-- Deep Analysis Grid -->
-          <div style="display:grid; grid-template-columns: 1fr 1fr; gap:1.5rem; margin-bottom:1.5rem;">
-            <div>
-              <strong style="color:var(--cm-gold); font-size:0.85rem; text-transform:uppercase;">Detected Tone:</strong>
-              <p style="color:var(--cm-text); font-size:0.95rem; margin-top:0.3rem; line-height:1.5;">${esc(report.detectedTone)}</p>
-            </div>
-            <div>
-              <strong style="color:var(--cm-gold); font-size:0.85rem; text-transform:uppercase;">Pacing & Cadence:</strong>
-              <p style="color:var(--cm-text); font-size:0.95rem; margin-top:0.3rem; line-height:1.5;">${esc(report.pacingAndCadence)}</p>
-            </div>
-            <div>
-              <strong style="color:var(--cm-gold); font-size:0.85rem; text-transform:uppercase;">Emotional Resonance:</strong>
-              <p style="color:var(--cm-text); font-size:0.95rem; margin-top:0.3rem; line-height:1.5;">${esc(report.emotionalResonance)}</p>
-            </div>
-            <div>
-              <strong style="color:var(--cm-gold); font-size:0.85rem; text-transform:uppercase;">Technical Quality:</strong>
-              <p style="color:var(--cm-text); font-size:0.95rem; margin-top:0.3rem; line-height:1.5;">${esc(report.technicalAudioQuality)}</p>
-            </div>
-          </div>
-
-          <!-- Feedback Blocks -->
-          <div style="background:rgba(var(--brass-rgb), 0.05); border-left:2px solid var(--cm-gold); padding:1rem; border-radius:4px; margin-bottom:1rem;">
-            <strong style="color:var(--cm-gold); font-size:0.85rem; text-transform:uppercase;">Director's Notes:</strong>
-            <p style="color:var(--print); font-size:0.95rem; margin-top:0.3rem; line-height:1.5;">${esc(report.directorNotes)}</p>
-          </div>
-
-          <div style="background:rgba(200, 50, 50, 0.05); border-left:2px solid var(--cm-danger); padding:1rem; border-radius:4px;">
-            <strong style="color:var(--cm-danger); font-size:0.85rem; text-transform:uppercase;">Action for Take Two:</strong>
-            <p style="color:var(--print); font-size:0.95rem; margin-top:0.3rem; line-height:1.5;">${esc(report.suggestedTakeTwo)}</p>
-          </div>
-        `;
+        CineMatchResults.render('sentiment', reportEl, data);
 
         resultsWrap.classList.add('active');
         setGlobalStatus('done', `${title} — complete`);
@@ -3653,28 +3419,9 @@ body{background:var(--cm-void);color:var(--cm-text)}
     });
 
     function renderMcpSteps(steps) {
-      if (!steps || steps.length === 0) return '';
-      return steps.map((step, i) => {
-        const resp = step.dbResponse || {};
-        const blocked = typeof resp.mcpStatus === 'string' && resp.mcpStatus.startsWith('403');
-        const recordsJson = esc(JSON.stringify(resp.data ?? [], null, 2));
-        return `
-          <div class="plan-step-card">
-            <div style="color:${blocked ? '#e08a8a' : 'var(--cm-gold)'}; text-transform:uppercase; margin-bottom:0.5rem; font-weight:600;">
-              ${blocked ? '⛔' : '⚡'} Database Query ${i + 1} of ${steps.length}
-            </div>
-            <div style="color:var(--cm-text);"><strong>Tool:</strong> ${esc(step.tool)}</div>
-            <div style="color:var(--cm-text);"><strong>Collection target:</strong> ${esc(step.args?.collection)}</div>
-            ${step.args?.documentId ? `<div style="color:var(--cm-text);"><strong>Document ID:</strong> ${esc(step.args.documentId)}</div>` : ''}
-            ${step.args?.searchIntent ? `<div style="color:var(--cm-text);"><strong>Search intent:</strong> ${esc(step.args.searchIntent)}</div>` : ''}
-            <div style="color:${blocked ? '#e08a8a' : 'var(--cm-primary)'}; margin-top:0.5rem;">[${esc(resp.mcpStatus)}] — ${resp.recordsFound ?? 0} record(s)</div>
-            <details>
-              <summary>View raw records</summary>
-              <div class="plan-step-records">${recordsJson}</div>
-            </details>
-          </div>
-        `;
-      }).join('');
+      const holder = document.createElement('div');
+      CineMatchResults.render('plan', holder, { mcpSteps: steps, plan: '' });
+      return holder.querySelector('.r-steps')?.outerHTML || '';
     }
 
     async function runPlanningQuery({ prompt, collectionHint, isFollowup }) {
@@ -3701,13 +3448,10 @@ body{background:var(--cm-void);color:var(--cm-text)}
         const mcpAuditHtml = renderMcpSteps(steps);
 
         const turnHtml = `
-          <div style="${isFollowup ? 'border-top:1px solid var(--line); margin-top:1.5rem; padding-top:1.5rem;' : ''}">
-            ${isFollowup ? `<div style="color:var(--cm-text); font-size:0.85rem; margin-bottom:0.75rem;"><strong>Follow-up:</strong> ${esc(prompt)}</div>` : ''}
+          <div class="r-root${isFollowup ? ' r-followup' : ''}">
+            ${isFollowup ? `<blockquote class="r-quote"><span class="r-label">Follow-up</span>${esc(prompt)}</blockquote>` : ''}
             ${mcpAuditHtml}
-            <div>
-              <strong style="color:var(--cm-gold); font-size:0.85rem; text-transform:uppercase;">AI Production Plan:</strong>
-              <div style="color:var(--print); font-size:0.95rem; margin-top:0.5rem; line-height:1.6;">${formatMarkdown(data.plan)}</div>
-            </div>
+            <section class="r-block"><div class="r-label">Production plan</div><div class="r-doc markdown-body">${window.marked ? marked.parse(String(data.plan || '')) : formatMarkdown(data.plan)}</div></section>
           </div>
         `;
 
@@ -3789,32 +3533,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
 
         if (!response.ok || !data.success) throw new Error(data.error || 'Maps search failed');
 
-        let dataHtml = '';
-        if (data.rawMapData) {
-            dataHtml = `<div style="background:rgba(var(--brass-rgb), 0.05); border:1px solid var(--cm-gold); padding:1rem; border-radius:4px; margin-bottom:1.5rem; font-family:var(--font-mono); font-size:0.8rem;">
-            <div style="color:var(--cm-gold); text-transform:uppercase; margin-bottom:0.5rem; font-weight:600;">📍 Google Maps API Triggered</div>
-            <div style="color:var(--cm-text);">Agent successfully executed <strong>searchLocations</strong> tool.</div>
-            </div>`;
-        }
-
-        // Construct the literal interactive Google Map iframe
-        let mapEmbedHtml = '';
-        if (data.topLocation) {
-            const encodedLoc = encodeURIComponent(data.topLocation);
-            mapEmbedHtml = `<div style="margin-top:1.5rem;">
-                <strong style="color:var(--cm-gold); font-size:0.85rem; text-transform:uppercase;">Live Map View:</strong>
-                <iframe width="100%" height="300" frameborder="0" scrolling="no" marginheight="0" marginwidth="0" src="https://maps.google.com/maps?q=${encodedLoc}&t=&z=14&ie=UTF8&iwloc=&output=embed" style="border-radius:8px; margin-top:0.5rem; border:1px solid var(--line); filter: invert(90%) hue-rotate(180deg);"></iframe>
-            </div>`;
-        }
-
-        reportEl.innerHTML = `
-          ${dataHtml}
-          <div>
-            <strong style="color:var(--cm-gold); font-size:0.85rem; text-transform:uppercase;">Location Scout Report:</strong>
-            <div style="color:var(--print); font-size:0.95rem; margin-top:0.5rem; line-height:1.6;">${formatMarkdown(data.answer)}</div>
-          </div>
-          ${mapEmbedHtml}
-        `;
+        CineMatchResults.render('maps', reportEl, data);
 
         resultsWrap.classList.add('active');
         setGlobalStatus('done', `${title} — complete`);
@@ -3858,17 +3577,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
 
               if (!response.ok || !data.success) throw new Error(data.error || 'Video rendering failed');
 
-              reportEl.innerHTML = `
-                <div style="background:rgba(var(--accent-rgb), 0.05); border-left:2px solid var(--cm-teal); padding:1rem; border-radius:4px; margin-bottom:1.5rem;">
-                  <span style="display:block; font:600 0.65rem var(--font-mono); color:var(--cm-teal); text-transform:uppercase; margin-bottom:0.4rem;">Optimized AI Prompt</span>
-                  <span style="font-size:0.9rem; line-height:1.5;">"${esc(data.promptUsed)}"</span>
-                </div>
-                <!-- ADDED: muted and playsinline to bypass browser autoplay blocking -->
-                <video controls autoplay muted loop playsinline style="width:100%; border-radius:8px; border:1px solid var(--cm-line);">
-                  <source src="${data.videoUrl}" type="video/mp4">
-                  Your browser does not support the video tag.
-                </video>
-              `;
+              CineMatchResults.render('video', reportEl, data, { autoplay: true });
 
               resultsWrap.classList.add('active');
               setGlobalStatus('done', `${title} — complete`);
@@ -3995,7 +3704,9 @@ body{background:var(--cm-void);color:var(--cm-text)}
   /* ---- CineMatch Control drawer: hamburger ALWAYS opens this ---- */
   menuButton?.addEventListener('click', (e) => {
     e.stopPropagation();
-    closeFeatureSidebar();
+    // On phones the feature list and the drawer overlap, so close the list.
+    // On wider screens the sidebar stays exactly as the user left it.
+    if (isMobileViewport()) closeFeatureSidebar();
     const opening = !drawer.classList.contains('open');
     drawer.classList.toggle('open', opening);
     drawerBackdrop.classList.toggle('open', opening);
@@ -4080,8 +3791,8 @@ body{background:var(--cm-void);color:var(--cm-text)}
       html=`<form id="cmHelpForm"><div class="cm-control-card full"><label class="cm-control-label">Your question</label><input class="cm-control-input" id="cmHelpQuestion" required maxlength="2000" placeholder="Type your question…"></div><div class="cm-support-status" id="cmSupportStatus"></div><div class="cm-control-actions"><button type="button" class="cm-control-secondary" id="cmSupportCancel">Cancel</button><button type="submit" class="cm-control-primary" id="cmSupportSubmit">Send</button></div></form>`;
     } else {
       const bug = kind === 'bug';
-      title = bug ? 'Report a Bug' : 'Send Feedback'; subtitle = bug ? 'Tell us what went wrong' : 'Help improve the CineMatch experience'; icon = bug ? '⚠' : '✦';
-      html=`<form id="cmSupportForm"><div class="cm-control-grid"><div class="cm-control-card"><label class="cm-control-label">Your email <span style="opacity:.6">(optional)</span></label><input class="cm-control-input" id="cmSupportEmail" type="email" maxlength="320" value="${esc(profile.email)}" placeholder="you@example.com"></div><div class="cm-control-card"><label class="cm-control-label">Category</label><select class="cm-control-select" id="cmSupportCategory"><option>${bug?'Bug / broken feature':'Product feedback'}</option><option>UI / UX</option><option>Intelligence</option><option>Studio generation</option><option>Media Library</option><option>Command Center</option><option>Other</option></select></div><div class="cm-control-card full"><label class="cm-control-label">${bug?'What happened?':'Your message'}</label><textarea class="cm-control-textarea" id="cmSupportMessage" required maxlength="8000" placeholder="${bug?'Describe the problem and what you expected to happen…':'Tell us what you liked, what could be better, or what you would change…'}"></textarea></div>${bug?'<div class="cm-control-card full"><label class="cm-control-label">Steps to reproduce</label><textarea class="cm-control-textarea" id="cmSupportSteps" maxlength="8000" placeholder="1. Open…\n2. Click…\n3. The issue appears…"></textarea></div>':''}<div class="cm-control-card full"><label class="cm-control-label">Attach screenshots <span style="opacity:.6">(optional, up to 4, 5MB each)</span></label><div class="cm-file-drop" id="cmSupportDrop"><div class="cm-file-drop-icon">📎</div><div class="cm-file-drop-label"><b>Click to upload</b> or drag images here</div><input type="file" id="cmSupportFiles" accept="image/*" multiple hidden></div><div class="cm-file-thumbs" id="cmSupportThumbs"></div><div class="cm-file-hint">PNG, JPG or WEBP — a screenshot helps us diagnose the issue faster.</div></div></div><div class="cm-support-status" id="cmSupportStatus"></div><div class="cm-control-actions"><button type="button" class="cm-control-secondary" id="cmSupportCancel">Cancel</button><button type="submit" class="cm-control-primary" id="cmSupportSubmit">${bug?'Send Bug Report':'Send Feedback'}</button></div></form>`;
+      title = bug ? 'Report a Bug' : 'Send Feedback'; subtitle = bug ? 'Tell us what went wrong' : 'Help improve the CineMatch experience'; icon = bug ? '△' : '✦';
+      html=`<form id="cmSupportForm"><div class="cm-control-grid"><div class="cm-control-card"><label class="cm-control-label">Your email <span style="opacity:.6">(optional)</span></label><input class="cm-control-input" id="cmSupportEmail" type="email" maxlength="320" value="${esc(profile.email)}" placeholder="you@example.com"></div><div class="cm-control-card"><label class="cm-control-label">Category</label><select class="cm-control-select" id="cmSupportCategory"><option>${bug?'Bug / broken feature':'Product feedback'}</option><option>UI / UX</option><option>Intelligence</option><option>Studio generation</option><option>Media Library</option><option>Command Center</option><option>Other</option></select></div><div class="cm-control-card full"><label class="cm-control-label">${bug?'What happened?':'Your message'}</label><textarea class="cm-control-textarea" id="cmSupportMessage" required maxlength="8000" placeholder="${bug?'Describe the problem and what you expected to happen…':'Tell us what you liked, what could be better, or what you would change…'}"></textarea></div>${bug?'<div class="cm-control-card full"><label class="cm-control-label">Steps to reproduce</label><textarea class="cm-control-textarea" id="cmSupportSteps" maxlength="8000" placeholder="1. Open…\n2. Click…\n3. The issue appears…"></textarea></div>':''}<div class="cm-control-card full"><label class="cm-control-label">Attach screenshots <span style="opacity:.6">(optional, up to 4, 5MB each)</span></label><div class="cm-file-drop" id="cmSupportDrop"><div class="cm-file-drop-icon">+</div><div class="cm-file-drop-label"><b>Click to upload</b> or drag images here</div><input type="file" id="cmSupportFiles" accept="image/*" multiple hidden></div><div class="cm-file-thumbs" id="cmSupportThumbs"></div><div class="cm-file-hint">PNG, JPG or WEBP — a screenshot helps us diagnose the issue faster.</div></div></div><div class="cm-support-status" id="cmSupportStatus"></div><div class="cm-control-actions"><button type="button" class="cm-control-secondary" id="cmSupportCancel">Cancel</button><button type="submit" class="cm-control-primary" id="cmSupportSubmit">${bug?'Send Bug Report':'Send Feedback'}</button></div></form>`;
     }
     controlTitle.textContent=title; controlSubtitle.textContent=subtitle; controlIcon.textContent=icon; controlBody.innerHTML=html;
     controlBackdrop.classList.add('open'); controlModal.classList.add('open');
@@ -4228,6 +3939,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
       const tab = Object.keys(TABS).find(k => TABS[k].endpoint && url.includes(TABS[k].endpoint));
 
       if (tab && data?.success) {
+        const fm = featureMeta[tab] || window.CineMatchShell?.featureMeta?.[tab] || { icon: '◆', title: TABS[tab]?.title || tab };
         // History is recorded once by the dedicated Intelligence history layer.
         // Keeping this observer free of history writes prevents duplicate/demo rows.
 
@@ -4243,9 +3955,9 @@ body{background:var(--cm-void);color:var(--cm-text)}
            const actCard = document.createElement('div');
            actCard.className = 'workspace-file';
            actCard.innerHTML = `
-             <div class="workspace-file-icon" style="color: var(--cm-gold);">${featureMeta[tab].icon}</div>
+             <div class="workspace-file-icon" style="color: var(--cm-gold);">${fm.icon}</div>
              <div class="workspace-file-main">
-               <div class="workspace-file-name">${featureMeta[tab].title} Executed</div>
+               <div class="workspace-file-name">${fm.title} Executed</div>
                <div class="workspace-file-meta">${new Date().toLocaleTimeString()} · Agent completed analysis.</div>
              </div>`;
            activityFeed.prepend(actCard);
@@ -4274,7 +3986,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
            findCard.className = 'insight-box';
            findCard.style.marginTop = '0';
            findCard.innerHTML = `
-             <span class="insight-eyebrow" style="color: var(--cm-teal);">${featureMeta[tab].title}</span>
+             <span class="insight-eyebrow" style="color: var(--cm-teal);">${fm.title}</span>
              <span class="insight-text" style="display: block; margin-top: 0.5rem; font-size: 0.85rem;">${esc(summaryText)}</span>
              <button class="run-btn" style="margin-top: 0.85rem; padding: 0.4rem 0.8rem; font-size: 0.7rem; width: auto; background: rgba(var(--accent-rgb),0.15); color: var(--cm-teal);" onclick="document.querySelector('[data-tab=\\'${tab}\\']').click()">Jump to Detailed Report</button>`;
            
@@ -5257,7 +4969,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
 
   if (!window.CineMatchShell || !window.CineMatchShell.featureMeta) return;
   if (!window.CineMatchShell.featureMeta.video) {
-    window.CineMatchShell.featureMeta.video = { title:'Video Generation', icon:'🎥' };
+    window.CineMatchShell.featureMeta.video = { title:'Video Generation', icon:'▷' };
   }
 
   // ------------------------------------------------------------
@@ -5330,7 +5042,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
       <div class="cm-library-toolbar">
         <span class="cm-library-count" id="cmLibraryCount">Loading library…</span>
         <div class="cm-library-toolbar-actions">
-          <button class="cm-library-garbage" id="cmLibraryGarbage" type="button" aria-pressed="false">🗑 Garbage</button>
+          <button class="cm-library-garbage" id="cmLibraryGarbage" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg> Bin</button>
           <button class="cm-library-refresh" id="cmLibraryRefresh" type="button">↻ Refresh</button>
         </div>
       </div>
@@ -5427,7 +5139,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
               isImage ? `<img loading="lazy" src="${item.previewUrl}" alt="${escText(item.name)}">` :
               isAudio ? `<audio class="cm-library-audio" controls preload="metadata" src="${item.previewUrl}"></audio>` :
               `<div class="cm-library-placeholder">▤</div>`
-            ) : `<div class="cm-library-placeholder">${isVideo ? '🎥' : isImage ? '🖼️' : isAudio ? '🔊' : '▤'}</div>`;
+            ) : `<div class="cm-library-placeholder">${isVideo ? 'Video' : isImage ? 'Image' : isAudio ? 'Audio' : 'File'}</div>`;
             return `
               <article class="cm-library-card ${libraryGarbageMode ? 'garbage-mode' : ''}" data-library-id="${escText(item.id)}" role="listitem" tabindex="0" title="Click to download">
                 <div class="cm-library-preview">${preview}</div>
@@ -5437,7 +5149,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
                   <div class="cm-library-meta">${formatBytes(item.size)} · ${new Date(item.createdAt).toLocaleString()}</div>
                   <div class="cm-library-actions">
                     <a class="cm-library-download" href="${item.downloadUrl}" download>↓ Download</a>
-                    <button class="cm-library-trash" type="button" data-library-delete="${escText(item.id)}" aria-label="Delete ${escText(item.name)}">🗑</button>
+                    <button class="cm-library-trash" type="button" data-library-delete="${escText(item.id)}" aria-label="Delete ${escText(item.name)}"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
                   </div>
                 </div>
               </article>`;
@@ -5533,19 +5245,23 @@ body{background:var(--cm-void);color:var(--cm-text)}
   }
 
   async function persistStudioOutput(tab, data) {
-    if (!studioTabs.has(tab) || !data?.success) return;
+    if (!studioTabs.has(tab) || !data?.success) return [];
     const assets = makeStudioAssets(tab, data);
-    if (!assets.length) return;
+    if (!assets.length) return [];
     try {
       const response = await fetch('/api/library/assets', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ assets }) });
       const saved = await response.json();
       if (!response.ok || !saved.success) throw new Error(saved.error || 'Could not save Studio output');
       window.CineMatchLibrary.unshift(...(saved.items || []));
       window.renderLibrary();
+      return saved.items || [];
     } catch (err) {
       console.warn('Studio output was generated but could not be persisted to Media Library:', err);
+      return [];
     }
   }
+  // The history layer calls this so each run can link to its saved media.
+  window.persistStudioOutput = persistStudioOutput;
 
   // ------------------------------------------------------------
   // 3. Keep the existing history UI, but allow it for anonymous use.
@@ -5569,130 +5285,19 @@ body{background:var(--cm-void);color:var(--cm-text)}
       const data = await clone.json();
       const url = String(args[0]?.url || args[0] || '');
       const tab = Object.keys(TABS).find(k => TABS[k]?.endpoint && url.includes(TABS[k].endpoint));
-      if (tab && data?.success) {
-        persistStudioOutput(tab, data);
-      }
+      // Media is saved by the history layer (below), which needs the saved
+      // ids to link each run to its files. Saving here too made duplicates.
     } catch (_) {}
     return response;
   };
 
-  // Restore the clickable history UI. This version is intentionally session-only
-  // and replaces the earlier button handler so the history button always opens.
+  // Drop the shell controller's original history listeners; the history
+  // viewer further down the page owns the button and the search box.
   const oldSearch = document.getElementById('cmHistorySearch');
   const oldBtn = document.getElementById('cmHistoryButton');
-  if (oldSearch && oldBtn && window.CineMatchShell?.featureMeta && window.CineMatchHistory) {
-    const newSearch = oldSearch.cloneNode(true);
-    oldSearch.replaceWith(newSearch);
-    const newBtn = oldBtn.cloneNode(true);
-    oldBtn.replaceWith(newBtn);
-
-    function renderClickableHistory(filter=''){
-      const body = document.getElementById('cmHistoryBody');
-      if (!body) return;
-      const q = String(filter || '').trim().toLowerCase();
-      body.innerHTML = '';
-      const entries = Object.entries(window.CineMatchShell.featureMeta || {});
-      let totalVisible = 0;
-
-      entries.forEach(([key, meta]) => {
-        const items = window.CineMatchHistory.get(key) || [];
-        const visible = q
-          ? items.filter(x => `${x.title} ${x.meta} ${x.summary || ''}`.toLowerCase().includes(q))
-          : items;
-        // With a search query, omit empty feature sections. With no query,
-        // always show every registered feature (including 0 runs).
-        if (q && !visible.length) return;
-        totalVisible += visible.length;
-
-        const section = document.createElement('div');
-        section.className = 'cm-history-feature';
-        section.innerHTML = `
-          <button class="cm-history-feature-head" type="button" aria-expanded="false">
-            <span class="cm-history-chevron">›</span>
-            <span style="font-size:1rem;color:var(--cm-teal)">${escText(meta.icon)}</span>
-            <span class="cm-history-feature-name">${escText(meta.title)}</span>
-            <span class="cm-history-count">${visible.length} RUN${visible.length === 1 ? '' : 'S'}</span>
-          </button>
-          <div class="cm-history-preview">
-            ${visible.length ? visible.map((x,i)=>`
-              <button class="cm-chat cm-history-run" type="button" data-tab="${escText(key)}" data-id="${escText(x.id)}">
-                <span class="cm-chat-index">${String(i+1).padStart(2,'0')}</span>
-                <span style="min-width:0;display:block;text-align:left">
-                  <span class="cm-chat-title">${escText(x.title)}</span>
-                  <span class="cm-chat-meta">${escText(x.meta)}</span>
-                </span>
-                ${x.id && !String(x.id).startsWith('local-') && ['scene','take','roll','cast','map','lens','mix','sheet','flag'].includes(key) ? `<a class="cm-history-download" href="/api/intelligence-history/${encodeURIComponent(x.id)}/download" download title="Download saved report">↓</a>` : ''}
-              </button>`).join('') : `<div class="cm-empty">No saved runs yet.</div>`}
-          </div>`;
-        body.appendChild(section);
-      });
-
-      if (q && !totalVisible) {
-        body.innerHTML = '<div class="cm-empty">No matching history.</div>';
-        return;
-      }
-
-      body.querySelectorAll('.cm-history-feature-head').forEach(head => {
-        head.addEventListener('click', () => {
-          const section = head.parentElement;
-          const open = section.classList.toggle('open');
-          head.setAttribute('aria-expanded', String(open));
-        });
-      });
-
-      body.querySelectorAll('.cm-history-run').forEach(row => {
-        row.addEventListener('click', e => {
-          if (e.target.closest('a')) return;
-          const tab = row.dataset.tab;
-          const data = (window.CineMatchHistory.get(tab) || []).find(x => String(x.id) === String(row.dataset.id));
-          if (!data) return;
-          showHistoryDetail(tab, data);
-        });
-      });
-    }
-
-    function showHistoryDetail(tab, data){
-      const body = document.getElementById('cmHistoryBody');
-      if (!body) return;
-      const meta = window.CineMatchShell.featureMeta?.[tab] || {title:data.title || tab, icon:'✦'};
-      const responseData = data.responseData || {};
-      let content = '';
-      if (responseData.report) content = (window.marked ? marked.parse(String(responseData.report)) : `<pre>${escText(responseData.report)}</pre>`);
-      else if (responseData.plan) content = (window.marked ? marked.parse(String(responseData.plan)) : `<pre>${escText(responseData.plan)}</pre>`);
-      else if (responseData.answer) content = (window.marked ? marked.parse(String(responseData.answer)) : `<pre>${escText(responseData.answer)}</pre>`);
-      else if (responseData.imageBytes) content = '<div class="cm-history-detail-note">Pre-Vis image generated successfully. The output is available in Media Library.</div>';
-      else if (responseData.videoUrl) content = '<div class="cm-history-detail-note">Video generated successfully. The output is available in Media Library.</div>';
-      else if (responseData.audioBase64) content = '<div class="cm-history-detail-note">Audio generated successfully. The output is available in Media Library.</div>';
-      else content = `<pre>${escText(JSON.stringify(responseData, null, 2))}</pre>`;
-
-      body.innerHTML = `
-        <div class="cm-history-detail">
-          <div class="cm-history-detail-head">
-            <button type="button" class="cm-icon-btn" id="cmHistoryBack">‹</button>
-            <div><div class="cm-history-detail-kicker">${escText(meta.icon)} ${escText(meta.title)}</div><h4>${escText(data.title || meta.title)}</h4><div class="cm-history-detail-meta">${escText(data.meta || '')}</div></div>
-          </div>
-          <div class="cm-history-detail-summary">${escText(data.summary || 'Saved AI run')}</div>
-          <div class="cm-history-detail-content markdown-body">${content}</div>
-          <div class="cm-history-detail-actions">
-            <button type="button" class="cm-control-secondary" id="cmHistoryOpenWorkspace">Open Workspace</button>
-          </div>
-        </div>`;
-      document.getElementById('cmHistoryBack')?.addEventListener('click', () => renderClickableHistory(document.getElementById('cmHistorySearch')?.value || ''));
-      document.getElementById('cmHistoryOpenWorkspace')?.addEventListener('click', () => {
-        document.getElementById('cmHistoryClose')?.click();
-        if (window.revealCineMatchMore) window.revealCineMatchMore();
-        const btn = document.querySelector(`.slate-field[data-tab="${CSS.escape(tab)}"]`);
-        if (btn) btn.click();
-      });
-    }
-
-    newSearch.addEventListener('input', e => renderClickableHistory(e.target.value));
-    newBtn.addEventListener('click', e => {
-      e.preventDefault();
-      renderClickableHistory(newSearch.value);
-      document.getElementById('cmHistoryBackdrop')?.classList.add('open');
-      document.getElementById('cmHistoryModal')?.classList.add('open');
-    });
+  if (oldSearch && oldBtn) {
+    oldSearch.replaceWith(oldSearch.cloneNode(true));
+    oldBtn.replaceWith(oldBtn.cloneNode(true));
   }
 
   // Initial load: keep Command Center clean while preserving the real Studio library.
@@ -5743,7 +5348,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
   const ALL_FEATURES = new Set(['scene','take','roll','cast','map','lens','board','mix','sheet','flag','plan','video','transcribe','music','podcast','risk','sentiment','maps','live']);
   
   const INTEL_META = {
-    scene:{title:'Continuity Graph Audit',icon:'◈'}, take:{title:'Take-to-Take Comparison',icon:'⇄'}, roll:{title:'Narrative Memory',icon:'◎'}, cast:{title:'Character State Tracking',icon:'♙'}, map:{title:'Scene Spatial Memory',icon:'⌖'}, lens:{title:'Camera Continuity Auditor',icon:'◌'}, mix:{title:'Audio Continuity Agent',icon:'≋'}, sheet:{title:'Production Risk Agent',icon:'▤'}, flag:{title:'Fix Before You Shoot',icon:'⚑'}, board:{title:'Pre-Vis Storyboard',icon:'▧'}, plan:{title:'Production Planning',icon:'📉'}, video:{title:'Video Generation',icon:'🎥'}, transcribe:{title:'Video Transcription',icon:'◫'}, music:{title:'Music Generation',icon:'🎵'}, podcast:{title:'Podcast Generator',icon:'🎙️'}, risk:{title:'Visual Production Risk',icon:'⚠'}, sentiment:{title:'Sentiment Analysis',icon:'🎭'}, maps:{title:'Location Agent',icon:'📍'}, live:{title:'Gemini Live',icon:'📞'}
+    scene:{title:'Continuity Graph Audit',icon:'◈'}, take:{title:'Take-to-Take Comparison',icon:'⇄'}, roll:{title:'Narrative Memory',icon:'◎'}, cast:{title:'Character State Tracking',icon:'♙'}, map:{title:'Scene Spatial Memory',icon:'⌖'}, lens:{title:'Camera Continuity Auditor',icon:'◌'}, mix:{title:'Audio Continuity Agent',icon:'≋'}, sheet:{title:'Production Risk Agent',icon:'▤'}, flag:{title:'Fix Before You Shoot',icon:'⚑'}, board:{title:'Pre-Vis Storyboard',icon:'▧'}, plan:{title:'Production Planning',icon:'↘'}, video:{title:'Video Generation',icon:'▷'}, transcribe:{title:'Video Transcription',icon:'◫'}, music:{title:'Music Generation',icon:'♪'}, podcast:{title:'Podcast Generator',icon:'◍'}, risk:{title:'Visual Production Risk',icon:'△'}, sentiment:{title:'Sentiment Analysis',icon:'◑'}, maps:{title:'Location Agent',icon:'⊙'}, live:{title:'Gemini Live',icon:'☏'}
   };
 
   if (window.CineMatchShell) window.CineMatchShell.featureMeta = INTEL_META;
@@ -5768,35 +5373,65 @@ body{background:var(--cm-void);color:var(--cm-text)}
       };
   }
 
+  // Everything needed to show the run again, minus the big binary payloads
+  // (those live in the Media Library and are linked through responseData.media).
   function sanitizeResponse(data) {
     const source = data && typeof data === 'object' ? data : {};
     const out = {};
-    ['success','report','promptUsed','plan','answer','topLocation','risks'].forEach(key => { if (source[key] !== undefined) out[key] = source[key]; });
-    
-    // STRICT GUARDRAIL: Strip the massive audioBase64 strings before saving to Firestore
-    if (source.clips) {
-        out.clips = source.clips.map(c => ({ speaker: c.speaker, text: c.text }));
-    }
-
+    ['success','report','promptUsed','plan','answer','topLocation','risks','riskReport','toolExecuted','videoUrl','transcript'].forEach(key => {
+      if (source[key] !== undefined) out[key] = source[key];
+    });
+    if (source.rawMapData) out.rawMapData = true;
+    if (source.clips) out.clips = source.clips.map(c => ({ speaker: c.speaker, text: c.text }));
+    const steps = source.mcpSteps && source.mcpSteps.length ? source.mcpSteps : (source.mcpLog ? [source.mcpLog] : null);
+    if (steps) out.mcpSteps = steps.map(st => ({
+      tool: st.tool, args: st.args,
+      dbResponse: { mcpStatus: st.dbResponse?.mcpStatus, recordsFound: st.dbResponse?.recordsFound, data: Array.isArray(st.dbResponse?.data) ? st.dbResponse.data.slice(0, 20) : st.dbResponse?.data }
+    }));
     if (source.data && typeof source.data === 'object') out.data = source.data;
     if (source.overview && typeof source.overview === 'object') out.overview = source.overview;
     if (source.conflict !== undefined) out.conflict = source.conflict;
     return out;
   }
 
+  // The text fields that were sent with the request (prompt, genre…), so the
+  // run can show what was asked. Files are skipped.
+  function readInput(init) {
+    const body = init?.body;
+    const out = {};
+    try {
+      if (body instanceof FormData) {
+        for (const [k, v] of body.entries()) {
+          if (typeof v === 'string' && v.trim() && k !== 'history') out[k] = v.slice(0, 2000);
+        }
+      } else if (typeof body === 'string') {
+        const parsed = JSON.parse(body);
+        Object.entries(parsed || {}).forEach(([k, v]) => { if (typeof v === 'string' && v.trim()) out[k] = v.slice(0, 2000); });
+      }
+    } catch (_) {}
+    return out;
+  }
+
   function historySummary(tab, data) {
-    if (data?.report) return strip(data.report);
+    const rep = data?.report;
+    if (rep && typeof rep === 'object') return strip(rep.directorNotes || rep.detectedTone || 'Delivery analysed.');
+    if (rep) return strip(rep);
     if (data?.plan) return strip(data.plan);
     if (data?.answer) return strip(data.answer);
-    if (Array.isArray(data?.risks)) return data.risks.length ? `${data.risks.length} production risk(s) detected.` : 'No pre-shoot risks detected.';
-    if (data?.data?.riskLevel) return `Risk Level: ${data.data.riskLevel}. ${data.data.actionableInsight || ''}`.trim();
-    if (data?.data?.dialogueMatch !== undefined) return `Dialogue Match: ${data.data.dialogueMatch ? 'Passed' : 'Failed'}. ${data.data.backgroundNoise || ''}`.trim();
-    if (data?.imageBytes) return `Pre-Vis storyboard frame generated successfully.\nPrompt: ${data.promptUsed}`;
-    if (data?.videoUrl) return `Video sequence generated successfully.\nPrompt: ${data.promptUsed}`;
-    if (data?.audioBase64) return `Music track generated successfully.`;
-    if (data?.clips) return `Multi-speaker podcast dialogue generated successfully.`;
-    if (data?.riskReport) return `Production Risk Audit complete. Severity: ${data.riskReport.riskLevel || 'Unknown'}`;
-    return `${INTEL_META[tab]?.title || tab} completed successfully.`;
+    if (Array.isArray(data?.transcript)) {
+      const first = data.transcript.find(t => t.role === 'user') || data.transcript[0];
+      return first ? strip(first.text) : 'Live session with the director’s assistant.';
+    }
+    if (Array.isArray(data?.risks)) return data.risks.length ? `${data.risks.length} production risk(s) found.` : 'No pre-shoot risks found.';
+    if (data?.riskReport) return `Risk level ${data.riskReport.riskLevel || 'unknown'}. ${data.riskReport.vfxAlternative || ''}`.trim();
+    if (data?.data?.transcripts) return strip(data.data.sceneSummary || `${data.data.transcripts.length} lines transcribed.`);
+    if (data?.data?.riskLevel) return `Risk level ${data.data.riskLevel}. ${data.data.actionableInsight || ''}`.trim();
+    if (data?.data?.dialogueMatch !== undefined) return `Dialogue ${data.data.dialogueMatch ? 'matches' : 'doesn’t match'}. ${data.data.backgroundNoise || ''}`.trim();
+    if (data?.imageBytes || tab === 'board') return strip(`Storyboard frame. ${data?.promptUsed || ''}`);
+    if (data?.videoUrl || tab === 'video') return strip(`Pre-vis clip. ${data?.promptUsed || ''}`);
+    if (data?.clips) return `${data.clips.length}-line podcast between ${[...new Set(data.clips.map(c => c.speaker))].join(' and ')}.`;
+    if (tab === 'music') return 'Generated soundtrack cue.';
+    return `${INTEL_META[tab]?.title || tab} finished.`;
   }
 
   function createDownloadDropdown(item, targetContainer, getHtmlElementFn) {
@@ -5810,9 +5445,9 @@ body{background:var(--cm-void);color:var(--cm-text)}
       const menu = document.createElement('div'); menu.className = 'cm-dropdown-menu';
       menu.innerHTML = `
           <div style="font-size: 0.75rem; color: #888; padding: 0.4rem 0.8rem 0.6rem; text-transform: none; font-family: var(--font-body); letter-spacing: 0; font-weight: 500;">Download</div>
-          <button class="cm-dropdown-item" data-type="md"><span class="cm-dropdown-item-icon"><span style="color:#4285F4; font-size:1.2rem; line-height:1;">📄</span> Markdown document</span><span class="cm-dropdown-item-ext">.md</span></button>
-          <button class="cm-dropdown-item" data-type="pdf"><span class="cm-dropdown-item-icon"><span style="color:#EA4335; font-size:1.2rem; line-height:1;">📕</span> PDF document</span><span class="cm-dropdown-item-ext">.pdf</span></button>
-          <button class="cm-dropdown-item" data-type="word"><span class="cm-dropdown-item-icon"><span style="color:#2B579A; font-size:1.2rem; line-height:1;">📘</span> Microsoft Word</span><span class="cm-dropdown-item-ext">.docx</span></button>
+          <button class="cm-dropdown-item" data-type="md"><span class="cm-dropdown-item-icon"><span class="cm-fmt">MD</span> Markdown document</span><span class="cm-dropdown-item-ext">.md</span></button>
+          <button class="cm-dropdown-item" data-type="pdf"><span class="cm-dropdown-item-icon"><span class="cm-fmt pdf">PDF</span> PDF document</span><span class="cm-dropdown-item-ext">.pdf</span></button>
+          <button class="cm-dropdown-item" data-type="word"><span class="cm-dropdown-item-icon"><span class="cm-fmt doc">DOC</span> Microsoft Word</span><span class="cm-dropdown-item-ext">.docx</span></button>
       `;
 
       wrap.appendChild(btn); wrap.appendChild(menu); targetContainer.appendChild(wrap);
@@ -5842,10 +5477,13 @@ body{background:var(--cm-void);color:var(--cm-text)}
       });
   }
 
-  async function saveToUniversalHistory(tab, data) {
+  async function saveToUniversalHistory(tab, data, extra = {}) {
     if (!ALL_FEATURES.has(tab) || !data?.success) return;
     try {
-      const payload = { tabKey: tab, title: INTEL_META[tab]?.title || tab, meta: new Date().toLocaleString(), summary: historySummary(tab, data), responseData: sanitizeResponse(data) };
+      const responseData = sanitizeResponse(data);
+      if (extra.input && Object.keys(extra.input).length) responseData.input = extra.input;
+      if (extra.media && extra.media.length) responseData.media = extra.media.map(m => ({ id: m.id, mimeType: m.mimeType, name: m.name }));
+      const payload = { tabKey: tab, title: extra.title || INTEL_META[tab]?.title || tab, meta: new Date().toLocaleString(), summary: historySummary(tab, data), responseData };
       const response = await fetch('/api/intelligence-history', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) });
       const saved = await response.json();
       if (!response.ok || !saved.success) throw new Error(saved.error || 'History save failed');
@@ -5864,8 +5502,11 @@ body{background:var(--cm-void);color:var(--cm-text)}
       window.__cmIntelligenceHistory = window.__cmIntelligenceHistory || [];
       window.__cmIntelligenceHistory.unshift(item);
       if (typeof renderCommandCenter === 'function') renderCommandCenter();
+      return item;
     } catch (err) { console.warn('Run completed but history could not be saved:', err); }
   }
+  // Gemini Live saves its transcript through this when a session ends.
+  window.CineMatchSaveRun = (tab, data, extra) => saveToUniversalHistory(tab, { success: true, ...data }, extra);
 
   const previousFetch = window.fetch;
   window.fetch = async function(...args) {
@@ -5877,8 +5518,12 @@ body{background:var(--cm-void);color:var(--cm-text)}
       const tab = Object.keys(TABS || {}).find(k => ALL_FEATURES.has(k) && TABS[k]?.endpoint && url.includes(TABS[k].endpoint));
       
       if (tab && data?.success) {
-          saveToUniversalHistory(tab, data);
-          if (typeof persistStudioOutput === 'function') persistStudioOutput(tab, data);
+          // Save the media first so the history entry can point at it.
+          const input = readInput(args[1]);
+          (async () => {
+            const media = window.persistStudioOutput ? await window.persistStudioOutput(tab, data).catch(() => []) : [];
+            await saveToUniversalHistory(tab, data, { input, media });
+          })();
       }
     } catch (_) {}
     return response;
@@ -5924,7 +5569,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
                     </div>
                     <div style="display:flex; gap:0.2rem; align-items:center;">
                         <span class="cm-action-icon cm-rename-action" data-tab="${esc(key)}" data-id="${esc(x.id)}" title="Rename">✎</span>
-                        <span class="cm-action-icon cm-delete-action" data-tab="${esc(key)}" data-id="${esc(x.id)}" title="Delete">🗑</span>
+                        <span class="cm-action-icon cm-delete-action" data-tab="${esc(key)}" data-id="${esc(x.id)}" title="Delete"><svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg></span>
                     </div>
                 </div>
               </button>`).join('') : `<div class="cm-empty">No saved runs yet.</div>`}
@@ -5966,9 +5611,9 @@ body{background:var(--cm-void);color:var(--cm-text)}
       menu.style.zIndex = '2100';
       menu.innerHTML = `
         <div style="font-size:.75rem;color:#888;padding:.4rem .8rem .6rem;font-family:var(--font-body);letter-spacing:0;font-weight:500;">Download</div>
-        <button type="button" class="cm-dropdown-item" data-type="md"><span class="cm-dropdown-item-icon"><span style="color:#4285F4;font-size:1.2rem;line-height:1;">📄</span> Markdown document</span><span class="cm-dropdown-item-ext">.md</span></button>
-        <button type="button" class="cm-dropdown-item" data-type="pdf"><span class="cm-dropdown-item-icon"><span style="color:#EA4335;font-size:1.2rem;line-height:1;">📕</span> PDF document</span><span class="cm-dropdown-item-ext">.pdf</span></button>
-        <button type="button" class="cm-dropdown-item" data-type="word"><span class="cm-dropdown-item-icon"><span style="color:#2B579A;font-size:1.2rem;line-height:1;">📘</span> Microsoft Word</span><span class="cm-dropdown-item-ext">.docx</span></button>
+        <button type="button" class="cm-dropdown-item" data-type="md"><span class="cm-dropdown-item-icon"><span class="cm-fmt">MD</span> Markdown document</span><span class="cm-dropdown-item-ext">.md</span></button>
+        <button type="button" class="cm-dropdown-item" data-type="pdf"><span class="cm-dropdown-item-icon"><span class="cm-fmt pdf">PDF</span> PDF document</span><span class="cm-dropdown-item-ext">.pdf</span></button>
+        <button type="button" class="cm-dropdown-item" data-type="word"><span class="cm-dropdown-item-icon"><span class="cm-fmt doc">DOC</span> Microsoft Word</span><span class="cm-dropdown-item-ext">.docx</span></button>
       `;
       document.body.appendChild(menu);
       __cmHistoryDlMenu = menu;
@@ -6113,15 +5758,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
       if (!body) return;
       const meta = window.CineMatchShell.featureMeta?.[tab] || {title:data.title || tab, icon:'✦'};
       const responseData = data.responseData || {};
-      let content = '';
-      if (responseData.report) content = (window.marked ? marked.parse(String(responseData.report)) : `<pre>${esc(responseData.report)}</pre>`);
-      else if (responseData.plan) content = (window.marked ? marked.parse(String(responseData.plan)) : `<pre>${esc(responseData.plan)}</pre>`);
-      else if (responseData.answer) content = (window.marked ? marked.parse(String(responseData.answer)) : `<pre>${esc(responseData.answer)}</pre>`);
-      else if (responseData.imageBytes) content = '<div class="cm-history-detail-note">Pre-Vis image generated successfully. The output is available in Media Library.</div>';
-      else if (responseData.videoUrl) content = '<div class="cm-history-detail-note">Video generated successfully. The output is available in Media Library.</div>';
-      else if (responseData.audioBase64) content = '<div class="cm-history-detail-note">Audio generated successfully. The output is available in Media Library.</div>';
-      else if (responseData.clips) content = '<div class="cm-history-detail-note">Podcast generated successfully. The audio files are available in Media Library.</div><div style="margin-top:1rem; color:var(--print); line-height:1.6; font-family:var(--font-body);">' + responseData.clips.map(c => `<strong style="color:var(--cm-gold); font-size:0.75rem; text-transform:uppercase; letter-spacing:0.05em;">🗣️ ${esc(c.speaker)}</strong><br>${esc(c.text)}`).join('<br><br>') + '</div>';
-      else content = `<pre>${esc(JSON.stringify(responseData, null, 2))}</pre>`;
+      const ctx = { media: responseData.media || [], input: responseData.input || {} };
 
       body.innerHTML = `
         <div class="cm-history-detail">
@@ -6130,11 +5767,13 @@ body{background:var(--cm-void);color:var(--cm-text)}
             <div><div class="cm-history-detail-kicker">${esc(meta.icon)} ${esc(meta.title)}</div><h4>${esc(data.title || meta.title)}</h4><div class="cm-history-detail-meta">${esc(data.meta || '')}</div></div>
           </div>
           <div class="cm-history-detail-summary">${esc(data.summary || 'Saved AI run')}</div>
-          <div class="cm-history-detail-content markdown-body" id="historyDetailContent">${content}</div>
+          <div class="cm-history-detail-content" id="historyDetailContent"></div>
           <div class="cm-history-detail-actions" id="historyDetailActions" style="display:flex; justify-content:flex-end; align-items:center; gap:10px; margin-top:1rem;">
             <button type="button" class="cm-control-secondary" id="cmHistoryOpenWorkspace">Open Workspace</button>
           </div>
         </div>`;
+
+      CineMatchResults.render(tab, document.getElementById('historyDetailContent'), responseData, ctx);
 
       document.getElementById('cmHistoryBack')?.addEventListener('click', () => renderClickableHistory(document.getElementById('cmHistorySearch')?.value || ''));
       document.getElementById('cmHistoryOpenWorkspace')?.addEventListener('click', () => {
@@ -6142,7 +5781,34 @@ body{background:var(--cm-void);color:var(--cm-text)}
         if (window.revealCineMatchMore) window.revealCineMatchMore();
         const btn = document.querySelector(`.slate-field[data-tab="${CSS.escape(tab)}"]`);
         if (btn) btn.click();
+        restoreIntoPanel(tab, responseData, ctx);
       });
+  }
+
+  // Put a saved run back into its feature panel, as if it had just finished.
+  function restoreIntoPanel(tab, responseData, ctx) {
+    const panel = document.getElementById('panel-' + tab);
+    if (!panel) return;
+    const wrap = panel.querySelector(`[data-results="${tab}"]`);
+    if (tab === 'transcribe') {
+      const summary = document.getElementById('transcribeSummary');
+      const feed = document.getElementById('transcriptFeed');
+      if (summary) summary.textContent = responseData.data?.sceneSummary || '';
+      if (feed) { feed.innerHTML = (responseData.data?.transcripts || []).map(CineMatchResults.transcriptLine).join(''); feed.classList.add('r-transcript'); }
+    } else if (tab === 'live') {
+      const box = document.getElementById('live-transcript');
+      if (box) CineMatchResults.render('live', box, responseData);
+      return;
+    } else {
+      const target = panel.querySelector(`[data-report="${tab}"]`) || document.getElementById(`${tab}-report-card`);
+      if (!target) return;
+      const mermaid = panel.querySelector(`[data-mermaid-wrap="${tab}"]`);
+      if (mermaid) { mermaid.style.display = 'none'; mermaid.innerHTML = ''; }
+      CineMatchResults.render(tab, target, responseData, ctx);
+    }
+    panel.querySelector(`[data-error="${tab}"]`)?.classList.remove('active');
+    wrap?.classList.add('active');
+    wrap?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
   const historySearch = document.getElementById('cmHistorySearch');
@@ -6176,7 +5842,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
   document.getElementById('cmHistoryBackdrop')?.addEventListener('click', closeHistoryModal);
 
   // ------------------------------------------------------------
-  // 🚨 FIX: AGGRESSIVE PERSISTENT HISTORY LOADER
+  // Load saved history from the server
   // ------------------------------------------------------------
   async function loadPersistentHistory() {
       try {
@@ -6194,7 +5860,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
                       window.CineMatchHistory.add(item.tabKey, item);
                   }
               });
-              console.log("✅ Live Firebase History Synchronized");
+              console.log("History loaded");
           }
       } catch (err) {
           console.error("Could not load persistent history from Firebase:", err);
@@ -6205,7 +5871,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
   loadPersistentHistory();
 
   // ------------------------------------------------------------
-  // 🚨 FIX: ENFORCE FILE / TEXT INPUT ON EVERY STUDIO ANALYZE FORM
+  // Every studio form needs a file or some text before it runs
   // Every form that runs an agent (class "run-btn") must have either a
   // selected media asset or typed text before it's allowed to submit.
   // We take over from native HTML5 validation so the same polished
@@ -6303,6 +5969,38 @@ document.addEventListener('DOMContentLoaded', () => {
     let playbackContext = null;
     let nextPlayTime = 0;
 
+    // Written record of the conversation (both sides), saved to History.
+    let turns = [];
+    let sessionSaved = false;
+    const escLive = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    function note(text, tone = '') {
+        transcript.insertAdjacentHTML('beforeend', `<p class="live-note ${tone}">${escLive(text)}</p>`);
+        transcript.scrollTop = transcript.scrollHeight;
+    }
+    function addSpeech(role, text) {
+        if (!text) return;
+        const last = turns[turns.length - 1];
+        // Transcription arrives in fragments; keep one bubble per turn.
+        if (last && last.role === role && !last.closed) last.text += text;
+        else turns.push({ role, text });
+        const t = turns[turns.length - 1];
+        let el = transcript.querySelector(`.r-msg[data-i="${turns.length - 1}"]`);
+        if (!el) {
+            transcript.insertAdjacentHTML('beforeend', `<div class="r-msg ${role === 'user' ? 'me' : 'them'}" data-i="${turns.length - 1}"><span>${role === 'user' ? 'You' : 'Assistant'}</span><p></p></div>`);
+            el = transcript.lastElementChild;
+        }
+        el.querySelector('p').textContent = t.text.trim();
+        transcript.scrollTop = transcript.scrollHeight;
+    }
+    async function saveSession() {
+        if (sessionSaved) return;
+        sessionSaved = true;
+        const clean = turns.map(t => ({ role: t.role, text: t.text.trim() })).filter(t => t.text);
+        if (!clean.length || !window.CineMatchSaveRun) return;
+        await window.CineMatchSaveRun('live', { transcript: clean }, { title: 'Live session' });
+        note('Saved to History.');
+    }
+
     if(!startLiveBtn) return;
 
     startLiveBtn.addEventListener('click', async () => {
@@ -6322,7 +6020,10 @@ document.addEventListener('DOMContentLoaded', () => {
             startLiveBtn.classList.add('hidden');
             stopLiveBtn.classList.remove('hidden');
             visualizer.classList.add('active');
-            transcript.innerHTML = "<em>Microphone active. Connecting to Gemini backend...</em>";
+            turns = []; sessionSaved = false;
+            transcript.innerHTML = '';
+            transcript.classList.add('r-chat');
+            note('Microphone on. Connecting…');
             if (typeof setGlobalStatus === 'function') setGlobalStatus('busy', 'Live Agent — connected');
 
             // 4. Connect to Node.js WebSocket
@@ -6333,8 +6034,7 @@ document.addEventListener('DOMContentLoaded', () => {
             localWebSocket.binaryType = 'arraybuffer'; // Crucial for receiving audio bytes
 
             localWebSocket.onopen = () => {
-                transcript.innerHTML += "<br><strong style='color:var(--cm-teal);'>System:</strong> Two-way audio channel established.";
-                transcript.scrollTop = transcript.scrollHeight;
+                note('Connected. Go ahead and talk.');
 
                 // Start recording and streaming audio to the backend
                 processor.onaudioprocess = (e) => {
@@ -6358,10 +6058,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 try {
                     const data = JSON.parse(event.data);
                     
-                    // Render text transcripts from the agent
-                    if (data.text) {
-                        transcript.innerHTML += `<br><strong style='color:var(--cm-gold);'>Agent:</strong> ${data.text}`;
-                        transcript.scrollTop = transcript.scrollHeight;
+                    if (data.transcript) addSpeech(data.transcript.role, data.transcript.text);
+                    if (data.turnComplete && turns.length) turns[turns.length - 1].closed = true;
+                    // Status lines from the server (connected, errors, ended)
+                    if (data.text && !/Connected to Gemini Live endpoint/.test(data.text)) {
+                        note(data.text.replace(/^W+s*/, ''), data.code ? 'bad' : '');
                     }
 
                     // Decode and play audio from the agent
@@ -6398,12 +6099,12 @@ document.addEventListener('DOMContentLoaded', () => {
             };
 
             localWebSocket.onerror = (err) => {
-                transcript.innerHTML += "<br><strong style='color:var(--cm-danger);'>System:</strong> Connection error.";
+                note('Lost the connection to the assistant.', 'bad');
             };
 
         } catch (err) {
             console.error(err);
-            alert("Could not access microphone.");
+            note('CineMatch couldn’t use your microphone. Check the browser’s permission for this site and try again.', 'bad');
         }
     });
 
@@ -6419,8 +6120,8 @@ document.addEventListener('DOMContentLoaded', () => {
         startLiveBtn.classList.remove('hidden');
         stopLiveBtn.classList.add('hidden');
         visualizer.classList.remove('active');
-        transcript.innerHTML += "<br><em>Session ended.</em>";
-        transcript.scrollTop = transcript.scrollHeight;
+        note('Session ended.');
+        saveSession();
         if (typeof setGlobalStatus === 'function') setGlobalStatus('done', 'Live Agent — disconnected');
     });
 });

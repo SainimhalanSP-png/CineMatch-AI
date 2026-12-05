@@ -294,6 +294,18 @@ async function saveLibraryAsset(asset, ownerId) {
     const localFilePath = path.join(libraryDir, fileName);
     fs.writeFileSync(localFilePath, resolved.buffer);
 
+    // Cloud Run's disk is wiped on every restart and isn't shared between
+    // instances, so keep the real copy in Cloud Storage. The local file is
+    // just a fast path for the instance that made it.
+    let gcsPath = null;
+    try {
+        gcsPath = `library/${fileName}`;
+        await storage.bucket(BUCKET_NAME).file(gcsPath).save(resolved.buffer, { contentType: mimeType, resumable: false });
+    } catch (e) {
+        console.error('Library copy to Cloud Storage failed:', e.message);
+        gcsPath = null;
+    }
+
     // Save only lightweight metadata to Firestore (< 1 KB)
     const record = {
         ownerId: ownerId || null,
@@ -302,6 +314,7 @@ async function saveLibraryAsset(asset, ownerId) {
         mimeType,
         fileName,
         localPath: localFilePath,
+        gcsPath,
         size: resolved.buffer.length,
         prompt: asset.prompt || '',
         sourceTab: asset.sourceTab || '',
@@ -1700,6 +1713,44 @@ app.post('/api/library/assets', async (req, res) => {
 
 // NEW: Serve preview images directly from local disk
 // Delete a saved Media Library output from disk + Firestore.
+// Serve a library file from local disk when this instance has it, otherwise
+// stream it from Cloud Storage (with Range support so audio/video can seek).
+async function sendLibraryFile(req, res, item, asDownload) {
+    const type = item.mimeType || 'application/octet-stream';
+    const name = String(item.name || 'cinematch-asset');
+    if (item.localPath && fs.existsSync(item.localPath)) {
+        res.setHeader('Content-Type', type);
+        return asDownload ? res.download(path.resolve(item.localPath), name) : res.sendFile(path.resolve(item.localPath));
+    }
+    if (!item.gcsPath) return res.status(404).json({ success: false, error: 'File content not found.' });
+
+    const file = storage.bucket(BUCKET_NAME).file(item.gcsPath);
+    const [meta] = await file.getMetadata();
+    const size = Number(meta.size || 0);
+    res.setHeader('Content-Type', type);
+    res.setHeader('Accept-Ranges', 'bytes');
+    res.setHeader('Cache-Control', 'private, max-age=3600');
+    if (asDownload) res.setHeader('Content-Disposition', `attachment; filename="${name.replace(/"/g, '')}"`);
+
+    const range = /^bytes=(d*)-(d*)$/.exec(req.headers.range || '');
+    let stream;
+    if (range && size) {
+        let start = range[1] === '' ? size - Number(range[2]) : Number(range[1]);
+        let end = range[1] !== '' && range[2] !== '' ? Number(range[2]) : size - 1;
+        start = Math.max(0, start); end = Math.min(size - 1, end);
+        if (start > end) { res.setHeader('Content-Range', `bytes */${size}`); return res.status(416).end(); }
+        res.status(206);
+        res.setHeader('Content-Range', `bytes ${start}-${end}/${size}`);
+        res.setHeader('Content-Length', end - start + 1);
+        stream = file.createReadStream({ start, end });
+    } else {
+        if (size) res.setHeader('Content-Length', size);
+        stream = file.createReadStream();
+    }
+    stream.on('error', (e) => { console.error('Library stream error:', e.message); if (!res.headersSent) res.status(500).end(); else res.end(); });
+    stream.pipe(res);
+}
+
 app.delete('/api/library/:id', async (req, res) => {
     try {
         const docRef = MediaLibrary.doc(req.params.id);
@@ -1710,6 +1761,7 @@ app.delete('/api/library/:id', async (req, res) => {
         if (item.localPath && fs.existsSync(item.localPath)) {
             fs.unlinkSync(path.resolve(item.localPath));
         }
+        if (item.gcsPath) await storage.bucket(BUCKET_NAME).file(item.gcsPath).delete().catch(() => {});
         await docRef.delete();
         res.json({ success: true, id: snap.id });
     } catch (error) {
@@ -1724,11 +1776,7 @@ app.get('/api/library/:id/preview', async (req, res) => {
         if (!snap.exists || !canSee(snap.data(), req.user)) return res.status(404).json({ success: false, error: 'Library item not found.' });
         const item = snap.data();
         
-        if (item.localPath && fs.existsSync(item.localPath)) {
-            res.setHeader('Content-Type', item.mimeType || 'application/octet-stream');
-            return res.sendFile(path.resolve(item.localPath));
-        }
-        return res.status(404).json({ success: false, error: 'File content not found.' });
+        return await sendLibraryFile(req, res, item, false);
     } catch (error) {
         console.error('Media Library preview error:', error);
         res.status(500).json({ success: false, error: error.message });
@@ -1742,11 +1790,7 @@ app.get('/api/library/:id/download', async (req, res) => {
         if (!snap.exists || !canSee(snap.data(), req.user)) return res.status(404).json({ success: false, error: 'Library item not found.' });
         const item = snap.data();
         
-        if (item.localPath && fs.existsSync(item.localPath)) {
-            res.setHeader('Content-Type', item.mimeType || 'application/octet-stream');
-            return res.download(path.resolve(item.localPath), String(item.name || 'cinematch-asset'));
-        }
-        return res.status(404).json({ success: false, error: 'File content not found.' });
+        return await sendLibraryFile(req, res, item, true);
     } catch (error) {
         console.error('Media Library download error:', error);
         res.status(500).json({ success: false, error: error.message });
@@ -2673,7 +2717,11 @@ wss.on('connection', async (clientWs, req) => {
                     model: "models/gemini-3.1-flash-live-preview", // Official live-supported model string
                     generationConfig: { 
                         responseModalities: ["AUDIO"] 
-                    }
+                    },
+                    // Written transcripts of both sides, so the session can be
+                    // read back from history afterwards.
+                    inputAudioTranscription: {},
+                    outputAudioTranscription: {}
                 }
             };
             geminiWs.send(JSON.stringify(setupMessage));
@@ -2697,6 +2745,12 @@ wss.on('connection', async (clientWs, req) => {
                     clientWs.send(JSON.stringify({ text: "Connected to Gemini Live endpoint. Ready for bidirectional audio stream." }));
                 }
 
+                const heard = msg.serverContent?.inputTranscription?.text;
+                if (heard) clientWs.send(JSON.stringify({ transcript: { role: 'user', text: heard } }));
+                const spoken = msg.serverContent?.outputTranscription?.text;
+                if (spoken) clientWs.send(JSON.stringify({ transcript: { role: 'agent', text: spoken } }));
+                if (msg.serverContent?.turnComplete) clientWs.send(JSON.stringify({ turnComplete: true }));
+
                 if (msg.serverContent && msg.serverContent.modelTurn) {
                     const parts = msg.serverContent.modelTurn.parts;
                     parts.forEach(p => { 
@@ -2711,7 +2765,7 @@ wss.on('connection', async (clientWs, req) => {
                 
                 if (msg.error) {
                     console.error("Gemini API Error:", msg.error);
-                    clientWs.send(JSON.stringify({ text: `⚠️ Gemini Error: ${msg.error.message}` }));
+                    clientWs.send(JSON.stringify({ text: `The assistant hit an error: ${msg.error.message}` }));
                 }
             } catch(e) {
                 console.error("Error parsing Gemini message:", e.message);
@@ -2720,7 +2774,7 @@ wss.on('connection', async (clientWs, req) => {
 
         geminiWs.on('close', (code, reason) => {
             console.log(`🛑 Gemini API closed connection. Code: ${code}, Reason: ${reason.toString()}`);
-            clientWs.send(JSON.stringify({ text: "⚠️ Gemini Live Session Ended by Server." }));
+            clientWs.send(JSON.stringify({ text: "The assistant ended the session." }));
         });
 
         // Route live microphone bytes from Browser Frontend -> Gemini
