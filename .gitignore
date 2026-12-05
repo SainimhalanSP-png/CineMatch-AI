@@ -12,4 +12,4 @@ uploads/
 .DS_Store
 Thumbs.db
 # Local dev test account
-.claude/dev-test-account.json
+.claude/
