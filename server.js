@@ -10,6 +10,7 @@ import {
     installAccounts, bindRequestContext, meterClient, chargeFlat, charge,
     authenticateUpgrade, canSee, seesLegacy
 } from './auth.js';
+import { runGeneration, GenerationBlocked, sendBlocked, creditBalance, CREDIT_COST } from './credits.js';
 
 // Every Gemini client in this file is metered against the signed-in user's
 // monthly token allowance.
@@ -925,6 +926,8 @@ app.post('/api/generate-storyboard', upload.none(), async (req, res) => {
             return res.status(400).json({ success: false, error: "Please provide a scene description." });
         }
 
+        // Screened by moderation and paid with generation credits; reversed if anything below fails.
+        const { out: sb, cost: creditsUsed } = await runGeneration({ email: req.user.email, kind: 'storyboard', prompt: sceneDescription }, async () => {
         console.log("Agentic DP upgrading the visual prompt...");
         const promptEnhancer = `You are a Master Cinematographer and Concept Artist. 
         Convert the following basic scene description into a highly detailed image generation prompt. 
@@ -999,7 +1002,9 @@ app.post('/api/generate-storyboard', upload.none(), async (req, res) => {
         // Execute both generative models concurrently
         const [imageResponse, audioResponse] = await Promise.all([imagePromise, audioPromise]);
 
-        const base64Image = imageResponse.candidates[0].content.parts[0].inlineData.data;
+        const imagePart = (imageResponse?.candidates?.[0]?.content?.parts || []).find((p) => p.inlineData?.data);
+        if (!imagePart) throw new Error('The image model returned no picture for this scene. No credits were used.');
+        const base64Image = imagePart.inlineData.data;
         let base64Audio = null;
 
         // Extract the base64 audio string if the TTS generation succeeded
@@ -1011,15 +1016,20 @@ app.post('/api/generate-storyboard', upload.none(), async (req, res) => {
             base64Audio = wavBuffer.toString('base64');
         }
 
+        return { enhancedPrompt, base64Image, base64Audio };
+        });
+
         console.log("Storyboard & Voiceover successfully generated!");
-        res.json({ 
-            success: true, 
-            promptUsed: enhancedPrompt, 
-            imageBytes: base64Image,
-            audioBytes: base64Audio // Inject the audio payload to the frontend
+        res.json({
+            success: true,
+            promptUsed: sb.enhancedPrompt,
+            imageBytes: sb.base64Image,
+            audioBytes: sb.base64Audio, // Inject the audio payload to the frontend
+            creditsUsed
         });
 
     } catch (error) {
+        if (error instanceof GenerationBlocked) return sendBlocked(res, error);
         console.error("Storyboard Generation Error:", error);
         res.status(500).json({ success: false, error: error.message });
     }
@@ -1450,7 +1460,10 @@ app.post('/api/generate-video-previs', upload.fields([
     try {
         console.log("Initializing Vertex AI Pre-Vis Video Generation...");
         const sceneIdea = req.body.sceneDescription || "Cinematic scene";
-        
+
+        // Screened by moderation and paid with generation credits; reversed if anything below fails.
+        const { out: vid, cost: creditsUsed } = await runGeneration({ email: req.user.email, kind: 'video', prompt: sceneIdea }, async () => {
+
         // 1. Synthesize prompt with explicit audio & visual instructions using Gemini
         const promptAgent = `You are the CineMatch Pre-Vis Agent.
         The director needs a visual and audio pre-visualization for this scene context: "${sceneIdea}"
@@ -1470,8 +1483,7 @@ app.post('/api/generate-video-previs', upload.fields([
         const projectId = process.env.GOOGLE_CLOUD_PROJECT_ID || 'project-051c2796-a8db-43d9-99c'; 
         const location = 'us-central1'; 
         
-        await chargeFlat('veo');
-
+        // Veo is paid with generation credits (see runGeneration), not the token allowance.
         const auth = new GoogleAuth({ scopes: 'https://www.googleapis.com/auth/cloud-platform' });
         const client = await auth.getClient();
         const accessToken = (await client.getAccessToken()).token;
@@ -1573,15 +1585,20 @@ app.post('/api/generate-video-previs', upload.fields([
             }
         }
 
+        return { optimizedVeoPrompt, finalVideoUrl };
+        });
+
         console.log("Vertex AI video & audio generation complete!");
 
-        res.json({ 
-            success: true, 
-            promptUsed: optimizedVeoPrompt,
-            videoUrl: finalVideoUrl 
+        res.json({
+            success: true,
+            promptUsed: vid.optimizedVeoPrompt,
+            videoUrl: vid.finalVideoUrl,
+            creditsUsed
         });
 
     } catch (error) {
+        if (error instanceof GenerationBlocked) return sendBlocked(res, error);
         console.error("Video Generation Error:", error);
         res.status(500).json({ success: false, error: error.message });
     }
@@ -1670,6 +1687,17 @@ async function deliverSupportEmail(message) {
 // ==========================================
 // PERSISTENT MEDIA LIBRARY API (FIRESTORE + DISK STREAM)
 // ==========================================
+// Generation credit balance for the signed-in user (image and video tools).
+app.get('/api/credits', async (req, res) => {
+    try {
+        const balance = await creditBalance(req.user.email);
+        res.json({ balance, costs: CREDIT_COST, guest: balance === null });
+    } catch (e) {
+        console.error('Credit balance error:', e.message);
+        res.status(502).json({ balance: null, costs: CREDIT_COST, error: 'Couldn’t load your credit balance.' });
+    }
+});
+
 app.get('/api/library', async (req, res) => {
     try {
         // Each account sees only its own outputs. No composite index needed: sort in JS.

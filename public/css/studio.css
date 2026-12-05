@@ -744,3 +744,7 @@ input[type="file"]::file-selector-button{
 
 /* drawer items flagged hidden (e.g. guest-only links) must stay hidden */
 .cm-drawer-item[hidden]{ display:none !important; }
+
+/* generation credit note under the storyboard and video buttons */
+.cm-credit-note{ margin:.6rem 0 0; font-size:.78rem; color:var(--ink-3); line-height:1.5; }
+.cm-credit-note a{ color:var(--ink-2); }

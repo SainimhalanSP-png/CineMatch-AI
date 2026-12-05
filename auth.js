@@ -130,7 +130,7 @@ function publicUser(u) {
         plan: usageOf(u).plan,
         subscriptionStatus: u.subscriptionStatus || null,
         currentPeriodEnd: u.currentPeriodEnd || null,
-        hasBillingPortal: Boolean(u.creemCustomerId)
+        hasBillingPortal: Boolean(u.creemCustomerId && u.subscriptionStatus)
     };
 }
 
@@ -283,6 +283,8 @@ export async function authenticateUpgrade(req) {
 
 // ---------- Creem ----------
 
+const creditMode = () => ((process.env.CREEM_API_KEY || '').startsWith('creem_test_') ? 'test' : 'live');
+
 function creemBase() {
     const key = process.env.CREEM_API_KEY || '';
     return key.startsWith('creem_test_') ? 'https://test-api.creem.io' : 'https://api.creem.io';
@@ -359,10 +361,10 @@ async function applyCreemEvent(evt) {
 const PUBLIC_PATHS = new Set([
     '/login', '/login.html', '/signup', '/api/auth/login', '/api/auth/signup', '/api/auth/guest',
     '/api/auth/logout', '/api/billing/webhook', '/healthz', '/favicon.ico', '/favicon.svg',
-    '/home', '/pricing', '/terms', '/privacy', '/refunds', '/contact', '/api/contact', '/robots.txt'
+    '/home', '/pricing', '/terms', '/privacy', '/refunds', '/contact', '/acceptable-use', '/api/contact', '/robots.txt'
 ]);
 const PUBLIC_PREFIXES = ['/css/', '/fonts/', '/img/', '/js/login.js', '/js/site.js'];
-const SITE_PAGES = { '/home': 'home.html', '/pricing': 'pricing.html', '/terms': 'terms.html', '/privacy': 'privacy.html', '/refunds': 'refunds.html', '/contact': 'contact.html' };
+const SITE_PAGES = { '/home': 'home.html', '/pricing': 'pricing.html', '/terms': 'terms.html', '/privacy': 'privacy.html', '/refunds': 'refunds.html', '/contact': 'contact.html', '/acceptable-use': 'acceptable-use.html' };
 
 const attempts = new Map();
 function throttled(req) {
@@ -519,6 +521,12 @@ export function installAccounts(app) {
             currency: 'USD',
             free: { tokens: FREE_TOKENS, price: 0 },
             pro: { tokens: PRO_TOKENS, price: PRO_PRICE_USD, interval: 'month' },
+            credits: {
+                freeStart: Number(process.env.FREE_START_CREDITS || 20),
+                proMonthly: Number(process.env.PRO_MONTHLY_CREDITS || 200),
+                storyboard: Number(process.env.CREDITS_PER_STORYBOARD || 5),
+                video: Number(process.env.CREDITS_PER_VIDEO || 80)
+            },
             checkoutReady: Boolean(process.env.CREEM_API_KEY && process.env.CREEM_PRODUCT_ID)
         });
     });
@@ -538,7 +546,8 @@ export function installAccounts(app) {
                 product_id: process.env.CREEM_PRODUCT_ID,
                 request_id: `${req.user.email}:${Date.now()}`,
                 success_url: `${origin}/?billing=success`,
-                customer: u.creemCustomerId ? { id: u.creemCustomerId } : { email: req.user.email },
+                // Same Creem customer as the user's generation wallet, so bought credits land there.
+                customer: u.creemWallet?.[creditMode()]?.customerId ? { id: u.creemWallet[creditMode()].customerId } : { email: req.user.email },
                 metadata: { uid: req.user.email }
             });
             res.json({ url: session.checkout_url });

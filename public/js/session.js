@@ -61,7 +61,10 @@
       return res;
     }
     if (res.status === 402) {
-      res.clone().json().then((d) => { setUsage(d.usage); openPaywall('limit'); }).catch(() => openPaywall('limit'));
+      res.clone().json().then((d) => {
+        if (d.code === 'NO_CREDITS') return openPaywall('credits', d);
+        setUsage(d.usage); openPaywall('limit');
+      }).catch(() => openPaywall('limit'));
       return res;
     }
     const method = (init?.method || input?.method || 'GET').toUpperCase();
@@ -139,7 +142,7 @@
             <div class="pw-local">&nbsp;</div>
             <ul class="pw-list">
               <li data-pw="free-tokens"></li>
-              <li>Every agent, including Veo and Lyria</li>
+              <li>Every studio tool, including video and music</li>
               <li>Library and history kept on your account</li>
             </ul>
             <button class="pw-btn ghost" type="button" data-pw="free-btn" disabled></button>
@@ -174,7 +177,7 @@
     return state.plans;
   }
 
-  async function openPaywall(reason) {
+  async function openPaywall(reason, info = {}) {
     if (!pw) buildPaywall();
     const plans = (await loadPlans()) || { free: { tokens: 50000 }, pro: { tokens: 2000000, price: 12 }, checkoutReady: false };
     const u = state.usage || {};
@@ -187,6 +190,13 @@
       $('title').textContent = reason === 'limit' ? 'That’s the end of the guest pass.' : 'You’re trying CineMatch as a guest.';
       $('lede').textContent = (reason === 'limit' ? 'Generation has stopped. ' : '')
         + `A free account gets ${fmt(plans.free.tokens)} tokens every month and keeps your library and history. It takes a few seconds, and no card is needed.`;
+    } else if (reason === 'credits') {
+      const c = plans.credits || {};
+      $('kicker').textContent = `Generation credits · ${fmt(info.balance ?? 0)} left`;
+      $('title').textContent = 'You’re out of generation credits.';
+      $('lede').textContent = isPro
+        ? `That needs ${fmt(info.cost || 0)} credits. Your Pro credits refill when your plan renews.`
+        : `That needs ${fmt(info.cost || 0)} credits. Image and video tools run on credits: a storyboard frame is ${c.storyboard} and a video is ${c.video}. Pro adds ${fmt(c.proMonthly)} credits every month.`;
     } else if (reason === 'limit') {
       $('kicker').textContent = `${fmt(Math.min(u.used, u.limit))} of ${fmt(u.limit)} tokens used`;
       $('title').textContent = isPro ? 'That’s this month’s allowance.' : 'You’ve reached the free allowance.';
@@ -201,8 +211,8 @@
         : 'Free covers a few scenes a month. Pro is for when CineMatch is on set every day.';
     }
 
-    $('free-tokens').textContent = `${fmt(plans.free.tokens)} tokens a month`;
-    $('pro-tokens').textContent = `${fmt(plans.pro.tokens)} tokens a month`;
+    $('free-tokens').textContent = `${fmt(plans.free.tokens)} tokens a month` + (plans.credits ? ` · ${fmt(plans.credits.freeStart)} image/video credits to start` : '');
+    $('pro-tokens').textContent = `${fmt(plans.pro.tokens)} tokens a month` + (plans.credits ? ` · ${fmt(plans.credits.proMonthly)} image/video credits a month` : '');
     $('pro-price').innerHTML = `$${esc(plans.pro.price)}<span>/ month</span>`;
     const freeBtn = $('free-btn');
     freeBtn.textContent = isGuest ? 'Create free account' : isPro ? 'Included' : 'Current plan';
@@ -384,10 +394,43 @@
     banner('Payment received. Pro will switch on in a minute or two.');
   }
 
+  // ---------- generation credits (image and video tools) ----------
+  const CREDIT_PANELS = { 'panel-board': 'storyboard', 'panel-video': 'video' };
+  async function paintCredits() {
+    let info;
+    try { info = await (await nativeFetch('/api/credits')).json(); } catch { return; }
+    for (const [id, kind] of Object.entries(CREDIT_PANELS)) {
+      const btn = document.querySelector('#' + id + ' .run-btn');
+      if (!btn) continue;
+      let note = btn.parentElement.querySelector('.cm-credit-note');
+      if (!note) {
+        note = document.createElement('p');
+        note.className = 'cm-credit-note';
+        btn.insertAdjacentElement('afterend', note);
+      }
+      const cost = info?.costs?.[kind];
+      if (info?.guest) note.textContent = 'Image and video generation needs a free account (20 free credits).';
+      else if (info?.balance == null) note.textContent = cost ? `Uses ${cost} generation credits.` : '';
+      else note.textContent = `Uses ${cost} generation credits · you have ${fmt(info.balance)}.`;
+      note.innerHTML += ' Requests are screened for prohibited content — see the <a href="/acceptable-use" target="_blank" rel="noopener">Acceptable Use Policy</a>.';
+    }
+  }
+  let creditTimer = null;
+  const nativeFetchForCredits = window.fetch;
+  window.fetch = async function (input, init) {
+    const res = await nativeFetchForCredits(input, init);
+    const url = typeof input === 'string' ? input : input?.url || '';
+    if (/generate-storyboard|generate-video-previs|billing/.test(url)) {
+      clearTimeout(creditTimer); creditTimer = setTimeout(paintCredits, 800);
+    }
+    return res;
+  };
+
   window.CineMatchAccount = { refresh, openPaywall, get state() { return state; } };
 
   const start = () => {
     mountChrome();
+    paintCredits();
     refresh().then(paint).then(afterCheckout).then(() => {
       const q = new URLSearchParams(location.search);
       if (q.get('upgrade') === '1') { history.replaceState(null, '', location.pathname); openPaywall(); }

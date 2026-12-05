@@ -1676,7 +1676,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
       <button class="slate-field" data-tab="music" data-icon="♪">
         <span class="field-label">Studio</span>
         <span class="field-title">Music Generation</span>
-        <span class="field-desc">Generate Lyria 3 soundtracks by genre</span>
+        <span class="field-desc">Generate soundtracks by genre</span>
       </button>
 
       <button class="slate-field" data-tab="podcast" data-icon="◍">
@@ -1701,7 +1701,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
       <!-- ADD THIS NEW BUTTON -->
       <button class="slate-field" data-tab="live" data-icon="☏">
         <span class="field-label">Studio</span>
-        <span class="field-title">Gemini Live</span>
+        <span class="field-title">Live Assistant</span>
         <span class="field-desc">Real-time bidirectional audio assistant</span>
       </button>
     </nav>
@@ -2126,7 +2126,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
           <form id="form-board">
             <div class="field-group">
               <label>Scene Description <span class="req">*</span></label>
-              <textarea name="sceneDescription" rows="4" placeholder="Describe the missing shot (e.g., Dr. Doom standing in the rubble, rain falling, low angle)..." required style="width:100%; background:var(--void); color:var(--print); border:1px solid var(--line); border-radius:4px; padding:0.75rem; font-family:var(--font-body);"></textarea>
+              <textarea name="sceneDescription" rows="4" placeholder="Describe the missing shot (e.g., a detective standing in the rubble, rain falling, low angle)..." required style="width:100%; background:var(--void); color:var(--print); border:1px solid var(--line); border-radius:4px; padding:0.75rem; font-family:var(--font-body);"></textarea>
             </div>
             <button type="submit" class="run-btn">Generate Storyboard Frame</button>
           </form>
@@ -2344,7 +2344,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
       <section class="panel workspace-panel" id="panel-music">
         <div class="panel-intro">
           <div class="eyebrow">Studio</div>
-          <h2>Music Generation (Lyria 3)</h2>
+          <h2>Music Generation</h2>
           <p>Generate high-fidelity music clips and soundtracks. CineMatch applies a strict guardrail to ensure your prompt matches the selected genre before sending it to the composer.</p>
         </div>
 
@@ -2369,7 +2369,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
 
           <div class="loader" data-loader="music">
             <span class="clap">●</span>
-            <span class="loader-text">Rolling — composing track via Lyria 3…</span>
+            <span class="loader-text">Rolling — composing your track…</span>
           </div>
           <div class="error-box" data-error="music"></div>
         </div>
@@ -2387,7 +2387,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
         <div class="panel-intro">
           <div class="eyebrow">Studio</div>
           <h2>Multi-Speaker Podcast</h2>
-          <p>Generate synthetic, multi-voice conversational dialogues using Gemini 3.1 TTS. Enter a topic, and the Agentic Screenwriter will draft a script for Charon and Aoede to perform.</p>
+          <p>Generate synthetic, multi-voice conversational dialogues with AI voices. Enter a topic, and the Agentic Screenwriter will draft a script for two hosts to perform.</p>
         </div>
 
         <div class="card">
@@ -2602,7 +2602,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
       <section class="panel workspace-panel" id="panel-live">
         <div class="panel-intro">
           <div class="eyebrow">Studio</div>
-          <h2>Gemini Live: Director's Assistant</h2>
+          <h2>Live Director's Assistant</h2>
           <p>Start a real-time, bidirectional audio session to brainstorm production logistics hands-free.</p>
         </div>
 
@@ -2777,8 +2777,8 @@ body{background:var(--cm-void);color:var(--cm-text)}
     sentiment: { title: 'Sentiment Analysis',    endpoint: '/api/sentiment-analysis' }, 
     plan:      { title: 'Production Planning', endpoint: '/api/production-planning' },
     maps: { title: 'Location Scout',      endpoint: '/api/maps-scout' }, 
-    live: { title: 'Gemini Live' },
-    live:      { title: 'Gemini Live' }
+    live: { title: 'Live Assistant' },
+    live:      { title: 'Live Assistant' }
   };
 
   // ============================================================
@@ -5348,7 +5348,7 @@ body{background:var(--cm-void);color:var(--cm-text)}
   const ALL_FEATURES = new Set(['scene','take','roll','cast','map','lens','board','mix','sheet','flag','plan','video','transcribe','music','podcast','risk','sentiment','maps','live']);
   
   const INTEL_META = {
-    scene:{title:'Continuity Graph Audit',icon:'◈'}, take:{title:'Take-to-Take Comparison',icon:'⇄'}, roll:{title:'Narrative Memory',icon:'◎'}, cast:{title:'Character State Tracking',icon:'♙'}, map:{title:'Scene Spatial Memory',icon:'⌖'}, lens:{title:'Camera Continuity Auditor',icon:'◌'}, mix:{title:'Audio Continuity Agent',icon:'≋'}, sheet:{title:'Production Risk Agent',icon:'▤'}, flag:{title:'Fix Before You Shoot',icon:'⚑'}, board:{title:'Pre-Vis Storyboard',icon:'▧'}, plan:{title:'Production Planning',icon:'↘'}, video:{title:'Video Generation',icon:'▷'}, transcribe:{title:'Video Transcription',icon:'◫'}, music:{title:'Music Generation',icon:'♪'}, podcast:{title:'Podcast Generator',icon:'◍'}, risk:{title:'Visual Production Risk',icon:'△'}, sentiment:{title:'Sentiment Analysis',icon:'◑'}, maps:{title:'Location Agent',icon:'⊙'}, live:{title:'Gemini Live',icon:'☏'}
+    scene:{title:'Continuity Graph Audit',icon:'◈'}, take:{title:'Take-to-Take Comparison',icon:'⇄'}, roll:{title:'Narrative Memory',icon:'◎'}, cast:{title:'Character State Tracking',icon:'♙'}, map:{title:'Scene Spatial Memory',icon:'⌖'}, lens:{title:'Camera Continuity Auditor',icon:'◌'}, mix:{title:'Audio Continuity Agent',icon:'≋'}, sheet:{title:'Production Risk Agent',icon:'▤'}, flag:{title:'Fix Before You Shoot',icon:'⚑'}, board:{title:'Pre-Vis Storyboard',icon:'▧'}, plan:{title:'Production Planning',icon:'↘'}, video:{title:'Video Generation',icon:'▷'}, transcribe:{title:'Video Transcription',icon:'◫'}, music:{title:'Music Generation',icon:'♪'}, podcast:{title:'Podcast Generator',icon:'◍'}, risk:{title:'Visual Production Risk',icon:'△'}, sentiment:{title:'Sentiment Analysis',icon:'◑'}, maps:{title:'Location Agent',icon:'⊙'}, live:{title:'Live Assistant',icon:'☏'}
   };
 
   if (window.CineMatchShell) window.CineMatchShell.featureMeta = INTEL_META;

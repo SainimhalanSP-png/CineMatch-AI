@@ -257,7 +257,7 @@
     const src = data.audioBase64 ? `data:audio/mp3;base64,${data.audioBase64}` : mediaUrl(mediaOf(ctx, 'audio')[0]);
     el.innerHTML = `
       ${quote(`Brief${input.genre ? ` · ${input.genre}` : ''}`, input.prompt || data.promptUsed)}
-      ${src ? player({ src, label: 'Lyria score', title: input.genre ? `${input.genre} cue` : 'Generated cue', download: 'soundtrack.mp3' }) : '<p class="r-none">The audio wasn’t kept with this run.</p>'}`;
+      ${src ? player({ src, label: 'Score', title: input.genre ? `${input.genre} cue` : 'Generated cue', download: 'soundtrack.mp3' }) : '<p class="r-none">The audio wasn’t kept with this run.</p>'}`;
     if (ctx?.autoplay) el.querySelector('[data-player]')?.setAttribute('data-autoplay', '1');
   }
 
@@ -350,8 +350,8 @@
   function video(el, data, ctx) {
     const src = mediaUrl(mediaOf(ctx, 'video')[0]) || data.videoUrl;
     el.innerHTML = `
-      ${src ? `<figure class="r-frame r-video"><video controls ${ctx?.autoplay ? 'autoplay muted' : ''} loop playsinline preload="metadata" src="${esc(src)}"></video><figcaption>Veo pre-vis</figcaption></figure>` : '<p class="r-none">The video wasn’t kept with this run.</p>'}
-      ${quote('Prompt sent to Veo', data.promptUsed)}`;
+      ${src ? `<figure class="r-frame r-video"><video controls ${ctx?.autoplay ? 'autoplay muted' : ''} loop playsinline preload="metadata" src="${esc(src)}"></video><figcaption>Pre-vis clip</figcaption></figure>` : '<p class="r-none">The video wasn’t kept with this run.</p>'}
+      ${quote('Prompt sent to the video model', data.promptUsed)}`;
   }
 
   function live(el, data) {

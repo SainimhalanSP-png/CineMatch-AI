@@ -105,3 +105,5 @@ section.block{ padding:4.5rem 0; border-bottom:1px solid var(--rule); }
   .features{ grid-template-columns:1fr; }
   .hero{ padding:3.5rem 0 3rem; }
 }
+
+.foot small{ display:block; margin-top:.4rem; max-width:34rem; color:var(--ink-3); font-size:.74rem; line-height:1.5; }
