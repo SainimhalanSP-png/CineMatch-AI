@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Sign in — CineMatch</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=Schibsted+Grotesk:wght@400;500;600;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/css/studio.css">
+<style>
+  body{ margin:0; min-height:100vh; display:grid; grid-template-columns:minmax(0,1.1fr) minmax(380px,.9fr); }
+
+  /* left: the "reel" */
+  .reel{
+    position:relative; overflow:hidden; border-right:1px solid var(--rule);
+    background:
+      radial-gradient(120% 80% at 0% 100%, rgba(var(--accent-rgb),.16), transparent 55%),
+      var(--bg-2);
+    display:flex; flex-direction:column; justify-content:space-between;
+    padding:2.2rem 2.6rem 2rem;
+  }
+  .brand{ display:flex; align-items:center; gap:.6rem; text-decoration:none; color:var(--ink); }
+  .brand svg{ width:26px; height:26px; }
+  .brand b{ font-family:var(--font-display); font-weight:400; font-size:1.55rem; letter-spacing:-.01em; }
+  .brand b i{ font-style:italic; }
+
+  .pitch{ max-width:34rem; }
+  .pitch h1{
+    font-family:var(--font-display); font-weight:400; margin:0 0 1.1rem;
+    font-size:clamp(2.8rem, 5vw, 4.6rem); line-height:.96; letter-spacing:-.02em;
+  }
+  .pitch h1 em{ color:var(--accent); }
+  .pitch p{ color:var(--ink-2); font-size:1.02rem; line-height:1.6; max-width:30rem; margin:0; }
+
+  .strip{ display:flex; gap:10px; margin:2.4rem 0 0; }
+  .frame{
+    flex:1; aspect-ratio:4/3; border-radius:5px; position:relative;
+    background:var(--surface); border:1px solid var(--rule-2); overflow:hidden;
+  }
+  .frame::before{ /* fake scene: horizon + subject */
+    content:""; position:absolute; inset:0;
+    background:
+      radial-gradient(14% 22% at var(--x,48%) 58%, rgba(var(--paper-rgb),.22), transparent 70%),
+      linear-gradient(180deg, transparent 62%, rgba(var(--paper-rgb),.05) 62%);
+  }
+  .frame span{ position:absolute; left:7px; bottom:6px; font:.62rem var(--font-mono); color:var(--ink-3); }
+  .frame.flag{ border-color:rgba(var(--accent-rgb),.7); }
+  .frame.flag::after{
+    content:""; position:absolute; width:22%; height:30%; left:calc(var(--x) - 4%); top:42%;
+    border:1.5px solid var(--accent); border-radius:3px;
+  }
+  .frame.flag span{ color:var(--accent-hi); }
+  .note{ margin-top:.8rem; font:.72rem var(--font-mono); color:var(--ink-3); }
+  .note b{ color:var(--accent-hi); font-weight:500; }
+
+  .credits{ display:flex; gap:1.6rem; font:.7rem var(--font-mono); color:var(--ink-3); }
+
+  /* right: the form */
+  .side{ display:flex; align-items:center; justify-content:center; padding:2.5rem 1.5rem; }
+  .box{ width:100%; max-width:370px; }
+  .box .brand{ display:none; margin-bottom:2.2rem; }
+
+  .tabs{ display:flex; gap:1.3rem; border-bottom:1px solid var(--rule); margin-bottom:1.8rem; }
+  .tabs button{
+    background:none; border:0; padding:0 0 .8rem; cursor:pointer; color:var(--ink-3);
+    font:500 .92rem var(--font-body); position:relative;
+  }
+  .tabs button[aria-selected="true"]{ color:var(--ink); }
+  .tabs button[aria-selected="true"]::after{ content:""; position:absolute; left:0; right:0; bottom:-1px; height:2px; background:var(--accent); }
+
+  h2{ font-family:var(--font-display); font-weight:400; font-size:2.2rem; letter-spacing:-.015em; margin:0 0 .35rem; line-height:1.05; }
+  .sub{ color:var(--ink-2); margin:0 0 1.6rem; font-size:.92rem; }
+
+  label{ display:block; font-size:.8rem; font-weight:500; margin:0 0 .4rem; }
+  .field{ margin-bottom:1rem; }
+  .field input{ width:100%; height:44px; padding:0 .8rem; box-sizing:border-box; }
+  .pw-wrap{ position:relative; }
+  .pw-wrap input{ padding-right:4.2rem; }
+  .peek{ position:absolute; right:.45rem; top:50%; transform:translateY(-50%); background:none; border:0; color:var(--ink-3); font:500 .74rem var(--font-body); cursor:pointer; padding:.35rem .4rem; }
+  .peek:hover{ color:var(--ink); }
+  .hint{ font-size:.74rem; color:var(--ink-3); margin-top:.35rem; }
+
+  .go{
+    width:100%; height:46px; margin-top:.5rem; border:0; border-radius:var(--r); cursor:pointer;
+    background:var(--accent); color:#1a0d07; font:600 .95rem var(--font-body);
+    box-shadow:inset 0 -2px 0 rgba(0,0,0,.18);
+  }
+  .go:hover{ background:var(--accent-hi); }
+  .go:disabled{ opacity:.6; cursor:progress; }
+  .msg{ display:none; margin:0 0 1rem; padding:.7rem .8rem; border-radius:var(--r); font-size:.84rem; line-height:1.45;
+    background:rgba(224,112,95,.08); border:1px solid rgba(224,112,95,.35); color:#f2a597; }
+  .msg.show{ display:block; }
+  .fine{ margin-top:1.4rem; font-size:.76rem; color:var(--ink-3); line-height:1.55; }
+  [hidden]{ display:none !important; }
+
+  @media (max-width:900px){
+    body{ grid-template-columns:1fr; }
+    .reel{ display:none; }
+    .box .brand{ display:flex; }
+  }
+</style>
+</head>
+<body>
+
+<section class="reel" aria-hidden="true">
+  <a class="brand" href="/login">
+    <svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="11" fill="none" stroke="#e8663d" stroke-width="2.6"/><circle cx="16" cy="16" r="3.2" fill="#ece6da"/></svg>
+    <b>Cine<i>Match</i></b>
+  </a>
+
+  <div class="pitch">
+    <h1>The cup was in her <em>left</em> hand.</h1>
+    <p>CineMatch reads your script, watches the dailies and remembers every prop, scar and button, so the mistakes get caught on set instead of in the edit.</p>
+
+    <div class="strip">
+      <div class="frame" style="--x:44%"><span>Sc 14 · T1</span></div>
+      <div class="frame" style="--x:47%"><span>Sc 14 · T2</span></div>
+      <div class="frame flag" style="--x:58%"><span>Sc 14 · T3</span></div>
+    </div>
+    <div class="note"><b>T3 flagged</b> — prop moved camera-left between takes · 01:04:12:08</div>
+  </div>
+
+  <div class="credits">
+    <span>Continuity</span><span>Pre-vis</span><span>Risk</span><span>Location scout</span>
+  </div>
+</section>
+
+<main class="side">
+  <div class="box">
+    <a class="brand" href="/login">
+      <svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="11" fill="none" stroke="#e8663d" stroke-width="2.6"/><circle cx="16" cy="16" r="3.2" fill="#ece6da"/></svg>
+      <b>Cine<i>Match</i></b>
+    </a>
+
+    <div class="tabs" role="tablist">
+      <button type="button" role="tab" id="tabIn" aria-selected="true">Sign in</button>
+      <button type="button" role="tab" id="tabUp" aria-selected="false">Create account</button>
+    </div>
+
+    <h2 id="heading">Welcome back.</h2>
+    <p class="sub" id="subhead">Pick up where the last shoot day left off.</p>
+
+    <div class="msg" id="msg" role="alert"></div>
+
+    <form id="form" novalidate>
+      <div class="field" id="nameField" hidden>
+        <label for="name">Your name</label>
+        <input id="name" name="name" type="text" autocomplete="name" maxlength="80" placeholder="Who’s running the set?">
+      </div>
+      <div class="field">
+        <label for="email">Email</label>
+        <input id="email" name="email" type="email" autocomplete="email" required>
+      </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <div class="pw-wrap">
+          <input id="password" name="password" type="password" autocomplete="current-password" required minlength="8">
+          <button class="peek" type="button" id="peek">Show</button>
+        </div>
+        <div class="hint" id="pwHint" hidden>8 characters or more.</div>
+      </div>
+      <button class="go" type="submit" id="go">Sign in</button>
+    </form>
+
+    <p class="fine" id="fine">New accounts start on the free plan with 50K tokens a month. No card needed.</p>
+  </div>
+</main>
+
+<script src="/js/login.js"></script>
+</body>
+</html>

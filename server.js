@@ -5,7 +5,20 @@ import dotenv from 'dotenv';
 import multer from 'multer';
 import fs from 'fs';
 import path from 'path';
-import { GoogleGenAI, HarmCategory, HarmBlockThreshold } from '@google/genai';
+import { GoogleGenAI as BaseGenAI, HarmCategory, HarmBlockThreshold } from '@google/genai';
+import {
+    installAccounts, bindRequestContext, meterClient, chargeFlat, charge,
+    authenticateUpgrade, canSee, seesLegacy
+} from './auth.js';
+
+// Every Gemini client in this file is metered against the signed-in user's
+// monthly token allowance.
+class GoogleGenAI extends BaseGenAI {
+    constructor(options) {
+        super(options);
+        meterClient(this);
+    }
+}
 import { Storage } from '@google-cloud/storage';
 import { GoogleAuth } from 'google-auth-library';
 import { db, Users, AuditHistory } from './models.js';
@@ -176,6 +189,9 @@ const storage = new Storage({
 const BUCKET_NAME = 'cinematch-assets-051c2796';
 
 const app = express();
+app.set('trust proxy', true);
+installAccounts(app);      // sign-in gate, auth + billing routes
+bindRequestContext(app);   // per-user token metering for the routes below
 app.use(cors());
 app.use(express.json({ limit: '50mb' })); 
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
@@ -262,7 +278,7 @@ async function resolveLibraryAsset(asset) {
     throw new Error('Library asset did not contain dataUri, base64, text, or sourceUrl.');
 }
 
-async function saveLibraryAsset(asset) {
+async function saveLibraryAsset(asset, ownerId) {
     const resolved = await resolveLibraryAsset(asset);
     const mimeType = asset.mimeType || resolved.mimeType || 'application/octet-stream';
     const category = asset.category || 'Reports';
@@ -280,6 +296,7 @@ async function saveLibraryAsset(asset) {
 
     // Save only lightweight metadata to Firestore (< 1 KB)
     const record = {
+        ownerId: ownerId || null,
         name: baseName,
         category,
         mimeType,
@@ -1382,7 +1399,7 @@ app.post('/api/analyze-production', upload.fields([
 
         try {
             await AuditHistory.add({
-                userId: 'director@cinematch.ai',
+                userId: req.user.email,
                 projectName: 'Agentic Cinema Hackathon Demo',
                 report: dossierData,
                 timestamp: new Date().toISOString()
@@ -1440,6 +1457,8 @@ app.post('/api/generate-video-previs', upload.fields([
         const projectId = process.env.GOOGLE_CLOUD_PROJECT_ID || 'project-051c2796-a8db-43d9-99c'; 
         const location = 'us-central1'; 
         
+        await chargeFlat('veo');
+
         const auth = new GoogleAuth({ scopes: 'https://www.googleapis.com/auth/cloud-platform' });
         const client = await auth.getClient();
         const accessToken = (await client.getAccessToken()).token;
@@ -1640,8 +1659,15 @@ async function deliverSupportEmail(message) {
 // ==========================================
 app.get('/api/library', async (req, res) => {
     try {
-        const snapshot = await MediaLibrary.orderBy('createdAt', 'desc').limit(100).get();
-        const items = snapshot.docs.map((doc) => {
+        // Each account sees only its own outputs. No composite index needed: sort in JS.
+        const snapshot = seesLegacy(req.user)
+            ? await MediaLibrary.get()
+            : await MediaLibrary.where('ownerId', '==', req.user.email).get();
+        const docs = snapshot.docs
+            .filter((doc) => canSee(doc.data(), req.user))
+            .sort((a, b) => String(b.data().createdAt).localeCompare(String(a.data().createdAt)))
+            .slice(0, 100);
+        const items = docs.map((doc) => {
             const item = { id: doc.id, ...doc.data() };
             item.previewUrl = `/api/library/${doc.id}/preview`;
             item.downloadUrl = `/api/library/${doc.id}/download`;
@@ -1663,7 +1689,7 @@ app.post('/api/library/assets', async (req, res) => {
 
         const saved = [];
         for (const asset of assets) {
-            saved.push(await saveLibraryAsset(asset));
+            saved.push(await saveLibraryAsset(asset, req.user.email));
         }
         res.json({ success: true, items: saved });
     } catch (error) {
@@ -1678,7 +1704,7 @@ app.delete('/api/library/:id', async (req, res) => {
     try {
         const docRef = MediaLibrary.doc(req.params.id);
         const snap = await docRef.get();
-        if (!snap.exists) return res.status(404).json({ success: false, error: 'Library item not found.' });
+        if (!snap.exists || !canSee(snap.data(), req.user)) return res.status(404).json({ success: false, error: 'Library item not found.' });
 
         const item = snap.data() || {};
         if (item.localPath && fs.existsSync(item.localPath)) {
@@ -1695,7 +1721,7 @@ app.delete('/api/library/:id', async (req, res) => {
 app.get('/api/library/:id/preview', async (req, res) => {
     try {
         const snap = await MediaLibrary.doc(req.params.id).get();
-        if (!snap.exists) return res.status(404).json({ success: false, error: 'Library item not found.' });
+        if (!snap.exists || !canSee(snap.data(), req.user)) return res.status(404).json({ success: false, error: 'Library item not found.' });
         const item = snap.data();
         
         if (item.localPath && fs.existsSync(item.localPath)) {
@@ -1713,7 +1739,7 @@ app.get('/api/library/:id/preview', async (req, res) => {
 app.get('/api/library/:id/download', async (req, res) => {
     try {
         const snap = await MediaLibrary.doc(req.params.id).get();
-        if (!snap.exists) return res.status(404).json({ success: false, error: 'Library item not found.' });
+        if (!snap.exists || !canSee(snap.data(), req.user)) return res.status(404).json({ success: false, error: 'Library item not found.' });
         const item = snap.data();
         
         if (item.localPath && fs.existsSync(item.localPath)) {
@@ -1742,7 +1768,9 @@ app.post('/api/support', supportUpload.array('attachments', 4), async (req, res)
             page: cleanSupportText(req.body?.page, 500),
             userAgent: cleanSupportText(req.body?.userAgent, 1000),
             createdAt: new Date().toISOString(),
-            status: 'new'
+            status: 'new',
+            ownerId: req.user.email,
+            accountEmail: req.user.email
         };
 
         if (!record.message) {
@@ -1802,7 +1830,7 @@ app.use('/api/support', (err, req, res, next) => {
 app.get('/api/support/:id/attachment/:index', async (req, res) => {
     try {
         const snap = await SupportMessages.doc(req.params.id).get();
-        if (!snap.exists) return res.status(404).json({ success: false, error: 'Support message not found.' });
+        if (!snap.exists || !canSee(snap.data(), req.user)) return res.status(404).json({ success: false, error: 'Support message not found.' });
         const item = snap.data();
         const attachment = (item.attachments || [])[Number(req.params.index)];
         if (!attachment) return res.status(404).json({ success: false, error: 'Attachment not found.' });
@@ -1837,7 +1865,8 @@ app.post('/api/intelligence-history', async (req, res) => {
             meta: String(meta || new Date().toLocaleString()),
             summary: String(summary || ''),
             responseData: responseData && typeof responseData === 'object' ? responseData : {},
-            timestamp: new Date().toISOString()
+            timestamp: new Date().toISOString(),
+            ownerId: req.user.email
         };
 
         const docRef = await IntelligenceHistory.add(record);
@@ -1871,7 +1900,7 @@ function reportToHtml(item) {
 app.get('/api/intelligence-history/:id/download', async (req, res) => {
     try {
         const snap = await IntelligenceHistory.doc(req.params.id).get();
-        if (!snap.exists) return res.status(404).json({ success: false, error: 'Intelligence report not found.' });
+        if (!snap.exists || !canSee(snap.data(), req.user)) return res.status(404).json({ success: false, error: 'Intelligence report not found.' });
         const item = { id: snap.id, ...snap.data() };
         const safeName = String(item.title || 'intelligence-report').replace(/[^a-z0-9_-]+/gi, '-').replace(/^-+|-+$/g, '').toLowerCase() || 'intelligence-report';
         
@@ -1902,7 +1931,10 @@ app.patch('/api/intelligence-history/:id', async (req, res) => {
         const { title } = req.body;
         if (!title) return res.status(400).json({ success: false, error: 'Title is required' });
         
-        await IntelligenceHistory.doc(req.params.id).update({ title: String(title) });
+        const ref = IntelligenceHistory.doc(req.params.id);
+        const snap = await ref.get();
+        if (!snap.exists || !canSee(snap.data(), req.user)) return res.status(404).json({ success: false, error: 'Not found' });
+        await ref.update({ title: String(title) });
         res.json({ success: true });
     } catch (error) {
         console.error('Error renaming history:', error);
@@ -1912,7 +1944,10 @@ app.patch('/api/intelligence-history/:id', async (req, res) => {
 
 app.delete('/api/intelligence-history/:id', async (req, res) => {
     try {
-        await IntelligenceHistory.doc(req.params.id).delete();
+        const ref = IntelligenceHistory.doc(req.params.id);
+        const snap = await ref.get();
+        if (!snap.exists || !canSee(snap.data(), req.user)) return res.status(404).json({ success: false, error: 'Not found' });
+        await ref.delete();
         res.json({ success: true });
     } catch (error) {
         console.error('Error deleting history:', error);
@@ -1929,7 +1964,7 @@ app.get('/api/history', async (req, res) => {
 
         // Keep the existing production dossier query contract intact.
         const auditSnapshot = await AuditHistory
-            .where('userId', '==', 'director@cinematch.ai')
+            .where('userId', 'in', seesLegacy(req.user) ? [req.user.email, 'director@cinematch.ai'] : [req.user.email])
             .get();
 
         const history = auditSnapshot.docs.map(doc => ({
@@ -1938,8 +1973,10 @@ app.get('/api/history', async (req, res) => {
         })).sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp)).slice(0, 20);
 
         // No composite Firestore index is required; sort in JavaScript.
-        const intelligenceSnapshot = await IntelligenceHistory.get();
-        const intelligenceHistory = intelligenceSnapshot.docs.map(doc => ({
+        const intelligenceSnapshot = seesLegacy(req.user)
+            ? await IntelligenceHistory.get()
+            : await IntelligenceHistory.where('ownerId', '==', req.user.email).get();
+        const intelligenceHistory = intelligenceSnapshot.docs.filter(doc => canSee(doc.data(), req.user)).map(doc => ({
             id: doc.id,
             ...doc.data()
         })).sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp)).slice(0, 100);
@@ -2596,11 +2633,30 @@ const server = app.listen(PORT, '0.0.0.0', () => {
 });
 server.timeout = 300000;
 
-const wss = new WebSocketServer({ server });
+// Live voice is only for signed-in users with allowance left.
+const wss = new WebSocketServer({
+    server,
+    verifyClient: (info, done) => {
+        authenticateUpgrade(info.req)
+            .then((ctx) => {
+                if (!ctx) return done(false, 401, 'Sign in required');
+                info.req.liveCtx = ctx;
+                done(true);
+            })
+            .catch(() => done(false, 500, 'Auth check failed'));
+    }
+});
 
-wss.on('connection', async (clientWs) => {
+wss.on('connection', async (clientWs, req) => {
     console.log("🎙️ Frontend UI connected to WebSocket bridge.");
     let geminiWs = null;
+    const liveCtx = req.liveCtx;
+    const stopForQuota = () => {
+        clientWs.send(JSON.stringify({ code: 'QUOTA_EXCEEDED', text: 'You have used all the tokens on your plan for this month.' }));
+        if (geminiWs) geminiWs.close();
+        clientWs.close(4002, 'quota');
+    };
+    if (liveCtx?.quotaHit) return stopForQuota();
 
     try {
         const apiKey = process.env.GEMINI_API_KEY;
@@ -2626,7 +2682,16 @@ wss.on('connection', async (clientWs) => {
         geminiWs.on('message', (data) => {
             try {
                 const msg = JSON.parse(data.toString());
-                
+
+                // Live API reports usage once per model turn; stop the
+                // moment the monthly allowance runs out.
+                const liveTokens = msg.usageMetadata?.totalTokenCount;
+                if (liveTokens && liveCtx) {
+                    charge(liveCtx, liveTokens).then(() => {
+                        if (liveCtx.usage.used >= liveCtx.usage.limit) stopForQuota();
+                    }).catch((e) => console.error('Live usage charge failed:', e.message));
+                }
+
                 if (msg.setupComplete) {
                     console.log("✅ Gemini Live Session Setup Complete! Ready for audio.");
                     clientWs.send(JSON.stringify({ text: "Connected to Gemini Live endpoint. Ready for bidirectional audio stream." }));
