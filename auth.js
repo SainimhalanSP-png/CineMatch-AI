@@ -20,6 +20,12 @@ const SESSION_DAYS = 7;
 const FREE_TOKENS = Number(process.env.FREE_MONTHLY_TOKENS || 50000);
 const PRO_TOKENS = Number(process.env.PRO_MONTHLY_TOKENS || 2000000);
 const PRO_PRICE_USD = Number(process.env.PRO_PRICE_USD || 12);
+// Guests get a small one-off taste so people can try the studio before signing up.
+const GUEST_TOKENS = Number(process.env.GUEST_TOKENS || 10000);
+const GUEST_DAYS = 2;
+const GUESTS_PER_IP_PER_DAY = Number(process.env.GUESTS_PER_IP_PER_DAY || 3);
+const GUEST_DOMAIN = '@guest.cinematch';
+export const isGuestEmail = (email) => String(email || '').endsWith(GUEST_DOMAIN);
 const LEGACY_OWNER = (process.env.LEGACY_OWNER_EMAIL || '').trim().toLowerCase();
 
 // Calls that don't report token usage are charged a fixed amount.
@@ -69,10 +75,11 @@ function isHttps(req) {
 }
 
 function setSession(req, res, user) {
-    const token = jwt.sign({ sub: user.email }, JWT_SECRET, { expiresIn: `${SESSION_DAYS}d` });
+    const days = user.guest ? GUEST_DAYS : SESSION_DAYS;
+    const token = jwt.sign({ sub: user.email }, JWT_SECRET, { expiresIn: `${days}d` });
     const parts = [
         `${COOKIE}=${token}`, 'Path=/', 'HttpOnly', 'SameSite=Lax',
-        `Max-Age=${SESSION_DAYS * 86400}`
+        `Max-Age=${days * 86400}`
     ];
     if (isHttps(req)) parts.push('Secure');
     res.setHeader('Set-Cookie', parts.join('; '));
@@ -104,6 +111,11 @@ function isPro(u) {
 function usageOf(u) {
     const period = currentPeriod();
     const used = u?.usagePeriod === period ? Number(u.tokensUsed || 0) : 0;
+    if (u?.guest) {
+        // One-off allowance: a guest's usage never resets with the month.
+        const spent = Number(u.tokensUsed || 0);
+        return { period, used: spent, limit: GUEST_TOKENS, remaining: Math.max(0, GUEST_TOKENS - spent), plan: 'guest' };
+    }
     const pro = isPro(u);
     const limit = pro ? PRO_TOKENS : FREE_TOKENS;
     return { period, used, limit, remaining: Math.max(0, limit - used), plan: pro ? 'pro' : 'free' };
@@ -111,8 +123,9 @@ function usageOf(u) {
 
 function publicUser(u) {
     return {
-        email: u.email,
-        name: u.name || u.email.split('@')[0],
+        email: u.guest ? null : u.email,
+        guest: Boolean(u.guest),
+        name: u.guest ? 'Guest' : (u.name || u.email.split('@')[0]),
         createdAt: u.createdAt,
         plan: usageOf(u).plan,
         subscriptionStatus: u.subscriptionStatus || null,
@@ -153,7 +166,7 @@ export async function charge(ctx, tokens) {
     if (!ctx || !tokens) return;
     const period = currentPeriod();
     const ref = Users.doc(ctx.email);
-    if (ctx.usage.period !== period || ctx.user.usagePeriod !== period) {
+    if (!ctx.user.guest && (ctx.usage.period !== period || ctx.user.usagePeriod !== period)) {
         ctx.usage = { ...usageOf({ ...ctx.user, usagePeriod: period, tokensUsed: 0 }) };
         ctx.user.usagePeriod = period;
         ctx.user.tokensUsed = 0;
@@ -344,7 +357,7 @@ async function applyCreemEvent(evt) {
 // ---------- routes + gate ----------
 
 const PUBLIC_PATHS = new Set([
-    '/login', '/login.html', '/signup', '/api/auth/login', '/api/auth/signup',
+    '/login', '/login.html', '/signup', '/api/auth/login', '/api/auth/signup', '/api/auth/guest',
     '/api/auth/logout', '/api/billing/webhook', '/healthz', '/favicon.ico', '/favicon.svg'
 ]);
 const PUBLIC_PREFIXES = ['/css/', '/fonts/', '/img/', '/js/login.js'];
@@ -395,7 +408,8 @@ export function installAccounts(app) {
         const email = readSession(req);
         if (email) {
             req.user = { email };
-            if (p === '/login' || p === '/login.html') return res.redirect('/');
+            // Guests may open the sign-in page to turn their visit into a real account.
+            if ((p === '/login' || p === '/login.html') && !isGuestEmail(email)) return res.redirect('/');
             if (req.method === 'POST' && AI_ROUTES.has(p)) {
                 const ctx = await loadContext(email).catch(() => null);
                 if (ctx && ctx.usage.used >= ctx.usage.limit) return res.status(402).json(quotaBody(ctx.usage));
@@ -422,7 +436,7 @@ export function installAccounts(app) {
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: 'That email address doesn’t look right.' });
         if (password.length < 8) return res.status(400).json({ error: 'Use at least 8 characters for your password.' });
         // Placeholder identity from the pre-accounts build; old dossiers are filed under it.
-        if (email === 'director@cinematch.ai') return res.status(400).json({ error: 'That email address is reserved.' });
+        if (email === 'director@cinematch.ai' || isGuestEmail(email)) return res.status(400).json({ error: 'That email address is reserved.' });
 
         const ref = Users.doc(email);
         const snap = await ref.get();
@@ -453,6 +467,30 @@ export function installAccounts(app) {
         res.json({ user: publicUser(user), usage: usageOf(user) });
     });
 
+    // Try the studio without an account: a throwaway identity with a small allowance.
+    const guestStarts = new Map();
+    app.post('/api/auth/guest', async (req, res) => {
+        const key = req.ip || 'unknown';
+        const day = new Date().toISOString().slice(0, 10);
+        const rec = guestStarts.get(key);
+        const n = rec && rec.day === day ? rec.n : 0;
+        if (n >= GUESTS_PER_IP_PER_DAY) {
+            return res.status(429).json({ error: 'Guest sessions are used up for today. Create a free account to keep going — it takes a few seconds.' });
+        }
+        guestStarts.set(key, { day, n: n + 1 });
+        const user = {
+            email: `guest-${crypto.randomBytes(12).toString('hex')}${GUEST_DOMAIN}`,
+            name: 'Guest',
+            guest: true,
+            createdAt: new Date().toISOString(),
+            usagePeriod: currentPeriod(),
+            tokensUsed: 0
+        };
+        await Users.doc(user.email).set(user);
+        setSession(req, res, user);
+        res.json({ user: publicUser(user), usage: usageOf(user) });
+    });
+
     app.post('/api/auth/logout', (req, res) => {
         clearSession(res);
         res.json({ ok: true });
@@ -460,7 +498,7 @@ export function installAccounts(app) {
 
     app.get('/api/auth/me', async (req, res) => {
         const snap = await Users.doc(req.user.email).get();
-        if (!snap.exists || !snap.data().passwordHash) {
+        if (!snap.exists || !(snap.data().passwordHash || snap.data().guest)) {
             clearSession(res);
             return res.status(401).json({ code: 'AUTH_REQUIRED', error: 'Please sign in again.' });
         }
@@ -481,6 +519,9 @@ export function installAccounts(app) {
         try {
             if (!process.env.CREEM_API_KEY || !process.env.CREEM_PRODUCT_ID) {
                 return res.status(503).json({ error: 'Payments aren’t set up on this server yet.' });
+            }
+            if (isGuestEmail(req.user.email)) {
+                return res.status(403).json({ code: 'GUEST', error: 'Create a free account first, then you can upgrade.' });
             }
             const origin = `${isHttps(req) ? 'https' : 'http'}://${req.get('host')}`;
             const snap = await Users.doc(req.user.email).get();

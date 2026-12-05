@@ -22,6 +22,9 @@
     location.href = '/login' + (next && next !== '/' ? '?next=' + encodeURIComponent(next) : '');
   }
 
+  // Guests can open the sign-up page while still signed in as a guest.
+  function toSignup() { location.href = '/signup'; }
+
   function setUsage(usage) {
     if (!usage) return;
     state.usage = usage;
@@ -160,6 +163,7 @@
     pw.addEventListener('click', (e) => { if (e.target === pw) closePaywall(); });
     pw.querySelector('.pw-close').addEventListener('click', closePaywall);
     pw.querySelector('[data-pw="pro-btn"]').addEventListener('click', onProClick);
+    pw.querySelector('[data-pw="free-btn"]').addEventListener('click', toSignup);
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && pw.classList.contains('open')) closePaywall(); });
   }
 
@@ -175,9 +179,15 @@
     const plans = (await loadPlans()) || { free: { tokens: 50000 }, pro: { tokens: 2000000, price: 12 }, checkoutReady: false };
     const u = state.usage || {};
     const isPro = u.plan === 'pro';
+    const isGuest = u.plan === 'guest';
     const $ = (k) => pw.querySelector(`[data-pw="${k}"]`);
 
-    if (reason === 'limit') {
+    if (isGuest) {
+      $('kicker').textContent = `Guest pass · ${fmt(Math.min(u.used, u.limit))} of ${fmt(u.limit)} tokens used`;
+      $('title').textContent = reason === 'limit' ? 'That’s the end of the guest pass.' : 'You’re trying CineMatch as a guest.';
+      $('lede').textContent = (reason === 'limit' ? 'Generation has stopped. ' : '')
+        + `A free account gets ${fmt(plans.free.tokens)} tokens every month and keeps your library and history. It takes a few seconds, and no card is needed.`;
+    } else if (reason === 'limit') {
       $('kicker').textContent = `${fmt(Math.min(u.used, u.limit))} of ${fmt(u.limit)} tokens used`;
       $('title').textContent = isPro ? 'That’s this month’s allowance.' : 'You’ve reached the free allowance.';
       $('lede').textContent = isPro
@@ -194,12 +204,19 @@
     $('free-tokens').textContent = `${fmt(plans.free.tokens)} tokens a month`;
     $('pro-tokens').textContent = `${fmt(plans.pro.tokens)} tokens a month`;
     $('pro-price').innerHTML = `$${esc(plans.pro.price)}<span>/ month</span>`;
-    $('free-btn').textContent = isPro ? 'Included' : 'Current plan';
+    const freeBtn = $('free-btn');
+    freeBtn.textContent = isGuest ? 'Create free account' : isPro ? 'Included' : 'Current plan';
+    freeBtn.disabled = !isGuest;
+    freeBtn.classList.toggle('primary', isGuest);
+    freeBtn.classList.toggle('ghost', !isGuest);
     $('err').classList.remove('show');
 
     const btn = $('pro-btn');
     btn.disabled = false;
-    if (isPro) {
+    if (isGuest) {
+      btn.textContent = 'Sign up to upgrade';
+      btn.dataset.mode = 'signup';
+    } else if (isPro) {
       btn.textContent = state.user?.hasBillingPortal ? 'Manage billing' : 'Current plan';
       btn.dataset.mode = state.user?.hasBillingPortal ? 'portal' : 'none';
     } else if (!plans.checkoutReady) {
@@ -224,6 +241,7 @@
     const btn = e.currentTarget;
     const mode = btn.dataset.mode;
     if (mode === 'none') return;
+    if (mode === 'signup') return toSignup();
     const err = pw.querySelector('[data-pw="err"]');
     const label = btn.textContent;
     btn.disabled = true;
@@ -287,13 +305,15 @@
       group.className = 'cm-drawer-group';
       group.innerHTML = `
         <div class="cm-drawer-label">Account</div>
+        <button class="cm-drawer-item" type="button" data-acct="signup" hidden><span class="cm-item-icon">＋</span><span>Create free account</span><span class="cm-help-arrow">›</span></button>
         <button class="cm-drawer-item" type="button" data-acct="plans"><span class="cm-item-icon">◐</span><span>Plan &amp; usage</span><span class="cm-help-arrow">›</span></button>
-        <button class="cm-drawer-item" type="button" data-acct="logout"><span class="cm-item-icon">↩</span><span>Sign out</span><span class="cm-help-arrow">›</span></button>`;
+        <button class="cm-drawer-item" type="button" data-acct="logout"><span class="cm-item-icon">↩</span><span data-a="logout-label">Sign out</span><span class="cm-help-arrow">›</span></button>`;
       card.after(group);
       group.querySelector('[data-acct="plans"]').addEventListener('click', () => {
         document.getElementById('cmDrawerClose')?.click();
         openPaywall('plans');
       });
+      group.querySelector('[data-acct="signup"]').addEventListener('click', toSignup);
       group.querySelector('[data-acct="logout"]').addEventListener('click', async () => {
         await nativeFetch('/api/auth/logout', { method: 'POST' });
         location.href = '/login';
@@ -301,9 +321,15 @@
     }
   }
 
+  const PLAN_LABEL = { pro: 'Pro', free: 'Free', guest: 'Guest' };
+
   function paint() {
     const u = state.usage, user = state.user;
     if (!u || !user) return;
+    const signupItem = document.querySelector('[data-acct="signup"]');
+    if (signupItem) signupItem.hidden = !user.guest;
+    const logoutLabel = document.querySelector('[data-a="logout-label"]');
+    if (logoutLabel) logoutLabel.textContent = user.guest ? 'Leave guest session' : 'Sign out';
     const pct = u.limit ? Math.min(100, (u.used / u.limit) * 100) : 0;
     const low = u.remaining <= u.limit * 0.1;
 
@@ -312,7 +338,7 @@
       meter.classList.toggle('is-low', low);
       meter.querySelector('.acct-ring').style.setProperty('--p', pct.toFixed(1));
       meter.querySelector('[data-a="left"]').textContent = `${fmt(u.remaining)} left`;
-      meter.querySelector('[data-a="plan"]').textContent = u.plan === 'pro' ? 'Pro' : 'Free';
+      meter.querySelector('[data-a="plan"]').textContent = PLAN_LABEL[u.plan] || 'Free';
     }
     const av = document.getElementById('acctAvatar');
     if (av) av.textContent = initials(user);
@@ -322,11 +348,13 @@
       const set = (k, v) => { const el = card.querySelector(`[data-a="${k}"]`); if (el) el.textContent = v; };
       set('initials', initials(user));
       set('name', user.name);
-      set('email', user.email);
+      set('email', user.guest ? 'Trying it out · nothing is saved to an account' : user.email);
       set('used', fmt(u.used));
       set('limit', fmt(u.limit));
+      const per = card.querySelector('[data-a="limit"]')?.nextSibling;
+      if (per) per.textContent = user.guest ? ' on the guest pass' : ' this month';
       const tag = card.querySelector('[data-a="tag"]');
-      tag.textContent = u.plan === 'pro' ? 'Pro' : 'Free';
+      tag.textContent = PLAN_LABEL[u.plan] || 'Free';
       tag.classList.toggle('pro', u.plan === 'pro');
       card.querySelector('.acct-bar').classList.toggle('is-low', low);
       card.querySelector('.acct-bar > i').style.width = pct.toFixed(1) + '%';
